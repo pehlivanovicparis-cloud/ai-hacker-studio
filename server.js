@@ -95,6 +95,101 @@ function bad(res, message) {
 }
 
 // ---------------------------------------------------------------------------
+// Security headers + API guard (passphrase gate + write rate limit).
+// This is the single choke point: handler() calls it before any routing or
+// state access, for /api/* paths only. Static assets are unaffected apart
+// from the response headers, which are set for every response.
+// ---------------------------------------------------------------------------
+const crypto = require('crypto');
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  // Verified clean 2026-11-24: index.html has a single external <script
+  // src="app.js">, no inline <script>, no inline event-handler attributes,
+  // no eval/new Function, no javascript: URLs, no external resources.
+  // Curated content is rendered via innerHTML but every user/state value
+  // passes through esc(). See README.md for the CSP decision.
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'",
+};
+
+function setSecurityHeaders(res) {
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+    res.setHeader(name, value);
+  }
+}
+
+function sha256(value) {
+  return crypto.createHash('sha256').update(value, 'utf8').digest();
+}
+
+// First entry of x-forwarded-for, else the socket address; sanitized for
+// use as part of a store key and capped at 64 chars.
+function clientIp(req) {
+  const forwarded = req.headers['x-forwarded-for'];
+  let ip = '';
+  if (typeof forwarded === 'string') ip = forwarded.split(',')[0].trim();
+  if (!ip && req.socket && req.socket.remoteAddress) ip = req.socket.remoteAddress;
+  ip = String(ip || 'unknown').replace(/[^A-Za-z0-9.:_-]/g, '').slice(0, 64);
+  return ip || 'unknown';
+}
+
+// Returns true when the request may proceed, false when a guard response
+// has already been sent. Never reads or writes state on a guard rejection,
+// and never logs the passphrase header. The passphrase env var is read fresh
+// on every request (never cached, no file/seed/default fallback).
+// Passphrase check runs BEFORE the rate limit, so unauthenticated requests
+// consume no rate-limit budget. Returns a Promise because the rate-limit
+// counter lives in the (possibly KV-backed) store.
+async function checkApiGuard(req, res) {
+  const passphrase = process.env.APP_PASSPHRASE || '';
+  if (passphrase) {
+    const supplied = req.headers['x-app-passphrase'];
+    if (typeof supplied !== 'string') {
+      sendJson(res, 401, { ok: false, error: 'unauthorized' });
+      return false;
+    }
+    // SHA-256 hashes are fixed-length, so timingSafeEqual is safe for
+    // unequal-length inputs.
+    if (!crypto.timingSafeEqual(sha256(passphrase), sha256(supplied))) {
+      sendJson(res, 401, { ok: false, error: 'unauthorized' });
+      return false;
+    }
+  } else if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+    // Transitional behaviour while no passphrase is configured: reads stay
+    // open, every write is refused without touching state.
+    sendJson(res, 503, { ok: false, error: 'passphrase not configured' });
+    return false;
+  }
+
+  // Rate limit: writes only (POST/DELETE/PUT to /api/*), 60 per fixed
+  // 60-second window, per client IP. Reads are never rate-limited. If the
+  // counter store throws, fail open (allow the request).
+  if (req.method === 'POST' || req.method === 'DELETE' || req.method === 'PUT') {
+    try {
+      const window = Math.floor(Date.now() / 60000);
+      const key = 'rl:' + window + ':' + clientIp(req);
+      const raw = await store.getRaw(key);
+      let count = 0;
+      if (raw !== null && raw !== undefined) {
+        try { count = (JSON.parse(raw) || {}).count || 0; } catch (e) { count = 0; }
+      }
+      count += 1;
+      await store.setRaw(key, JSON.stringify({ count }));
+      if (count > 60) {
+        sendJson(res, 429, { ok: false, error: 'rate limited' });
+        return false;
+      }
+    } catch (e) {
+      // Fail open: counter unavailable, request proceeds.
+    }
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------------------
 // HTTP helpers
 // ---------------------------------------------------------------------------
 function sendJson(res, status, obj) {
@@ -111,14 +206,22 @@ function sendText(res, status, body, contentType) {
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let body = '';
+    let tooLarge = false;
     req.on('data', (chunk) => {
+      if (tooLarge) return; // drain the rest without accumulating
       body += chunk;
       if (body.length > 1_000_000) {
-        req.destroy();
-        reject(new Error('body too large'));
+        // Same 1,000,000-char threshold and same 'body too large' rejection
+        // as before. The request is NOT destroyed: destroying it closed the
+        // socket before any response could be sent, so the caller saw a
+        // dropped connection instead of the mapped 413. Draining to 'end'
+        // keeps the socket open so handleApi can answer 413.
+        tooLarge = true;
+        body = '';
       }
     });
     req.on('end', () => {
+      if (tooLarge) return reject(new Error('body too large'));
       if (!body) return resolve({});
       try { resolve(JSON.parse(body)); }
       catch (e) { reject(new Error('invalid JSON')); }
@@ -209,7 +312,12 @@ async function handleApi(req, res, url) {
 
   let body;
   try { body = await readBody(req); }
-  catch (e) { return bad(res, e.message); }
+  catch (e) {
+    if (e.message === 'body too large') {
+      return sendJson(res, 413, { ok: false, error: 'body too large' });
+    }
+    return bad(res, e.message);
+  }
   if (body === null || typeof body !== 'object' || Array.isArray(body)) {
     return bad(res, 'body must be a JSON object');
   }
@@ -334,9 +442,17 @@ async function handleApi(req, res, url) {
 // The request handler is exported so Vercel can run it serverless
 // (api/index.js). `node server.js` still starts the standalone server.
 async function handler(req, res) {
-  await ensureDb();
+  // Security headers on every response (local runs match production).
+  setSecurityHeaders(res);
   const url = new URL(req.url, 'http://localhost');
-  if (url.pathname === '/api/state' || url.pathname.startsWith('/api/')) {
+  const isApi = url.pathname === '/api/state' || url.pathname.startsWith('/api/');
+  if (isApi) {
+    // Choke point: passphrase gate + write rate limit, before any state
+    // is read or written. ensureDb() runs only for requests that pass.
+    if (!(await checkApiGuard(req, res))) return;
+  }
+  await ensureDb();
+  if (isApi) {
     await handleApi(req, res, url);
     return;
   }

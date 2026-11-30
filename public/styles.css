@@ -20,7 +20,7 @@ main{max-width:1000px;margin:0 auto;padding:20px}
 .card h3{margin:0 0 6px}
 .small{color:#94a3b8;font-size:13px;line-height:1.5}
 .ok{color:#4ade80;font-weight:700}
-input[type=text],input[type=number],textarea,select{width:100%;padding:10px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:#fff;margin:6px 0;font:inherit}
+input[type=text],input[type=number],input[type=password],textarea,select{width:100%;padding:10px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:#fff;margin:6px 0;font:inherit}
 label{display:block;margin:8px 0;font-weight:600}
 button{cursor:pointer;border:0;border-radius:10px;padding:10px 16px;font-weight:700;background:#dc2626;color:#fff;margin:6px 4px 6px 0}
 button:focus-visible,a:focus-visible{outline:2px solid #f87171;outline-offset:2px}
@@ -38,4 +38,7 @@ summary{cursor:pointer;font-weight:700}
 .prog input[type=number],.progrow input[type=number]{width:90px}
 .prog textarea,.progrow textarea{flex:1 1 220px;min-width:200px}
 footer{max-width:1000px;margin:0 auto;padding:0 20px 28px}
+.passphrase-overlay{position:fixed;inset:0;background:rgba(2,6,23,.8);display:flex;align-items:center;justify-content:center;z-index:100}
+.passphrase-dialog{background:#13203a;border:1px solid #243656;border-radius:16px;padding:18px;max-width:360px;width:calc(100% - 40px)}
+.passphrase-dialog label{display:block;margin-bottom:8px}
 @media (max-width:640px){.grid2{grid-template-columns:1fr}h1{font-size:26px}}

@@ -61,6 +61,105 @@ To back up, use the **Download JSON backup** button in the Report Builder tab
 (or `GET /api/export`). To restore, replace `data/data.json` with the backup
 and restart the server.
 
+## Security (hardened 2026-11-24)
+
+All `/api/*` requests pass through one guard at the top of the exported
+handler in `server.js`, before any routing or state access. Static assets
+are not gated (they only gain the security headers below).
+
+- **Passphrase gate.** Set the `APP_PASSPHRASE` environment variable (see
+  Setup below). When set, every `/api/*` request — GET, POST, DELETE, PUT —
+  must carry the header `x-app-passphrase` equal to that value; the server
+  compares SHA-256 hashes of both values with `crypto.timingSafeEqual`, so
+  unequal lengths are safe. A missing or wrong header gets
+  `401 {"ok":false,"error":"unauthorized"}` and no state is read or written.
+  The header value is never logged. The env var is read fresh on every
+  request — it is never cached and there is no file, seed, or default
+  fallback value.
+- **Transitional behaviour while unset.** If `APP_PASSPHRASE` is not set,
+  GETs stay open and every write (POST/DELETE/PUT to `/api/*`) is refused
+  with `503 {"ok":false,"error":"passphrase not configured"}` without
+  touching state. Set the passphrase to close this down.
+- **Write rate limit.** POST/DELETE/PUT to `/api/*` are limited to 60 writes
+  per client IP per fixed 60-second window (`Math.floor(Date.now()/60000)`).
+  The 61st write gets `429 {"ok":false,"error":"rate limited"}`. The IP is
+  the first entry of `x-forwarded-for`, else the socket address, sanitized
+  and capped at 64 chars. Reads are never rate-limited, and the passphrase
+  check runs first, so unauthenticated requests consume no budget. Counters
+  live in `lib/store.js` `getRaw`/`setRaw` (`rl:<window>:<ip>` holding
+  `{"count": n}`): Vercel KV when KV env is set, otherwise a module-level
+  in-memory Map. Orphaned old-window keys are left behind (acceptable — they
+  are small and keyed by window). If the counter store throws, the guard
+  fails open and allows the request.
+- **Body cap.** Request bodies over 1,000,000 chars are rejected with
+  `413 {"ok":false,"error":"body too large"}`. (The cap itself is unchanged
+  from before; the reader now drains an oversize body instead of destroying
+  the request, because destroying it closed the connection before the 413
+  could be sent.)
+- **Field length limits.** Every state-writing route was audited: all
+  writable string fields already carried caps (progress notes ≤4000;
+  journal title ≤200, prompt/result ≤4000, intent/technique/evasion/
+  input_channel ≤120, context_key ≤64; report title ≤200, target_name ≤300,
+  target_url ≤500, target_desc/scope ≤2000, recon ≤4000, findings/fixes
+  ≤6000, tests items ≤500 each / JSON-string form ≤12000; progress keys
+  match a fixed regex and statuses are enums). No new string caps were
+  needed and no existing limit was loosened.
+- **Security headers.** Every response (local and production) carries:
+  `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: same-origin`,
+  `Permissions-Policy: camera=(), microphone=(), geolocation=()`, and a
+  Content-Security-Policy (see below). The same values are declared in
+  `vercel.json` `headers` for source `/(.*)`.
+- **Content-Security-Policy decision.** CSP is
+  `default-src 'self'; script-src 'self'`, in both `server.js` and
+  `vercel.json`. Verified by grep on 2026-11-24: `index.html` has a single
+  external `<script src="app.js">`, no inline `<script>` blocks, no inline
+  event-handler attributes, no `eval`/`new Function`, no `javascript:` URLs,
+  and no external resources (the only `https://…` text is a form
+  placeholder). Curated content is rendered via `innerHTML`, but every
+  user/state value passes through the `esc()` encoder, and no feature
+  requires script execution beyond the app's own script — so
+  `script-src 'self'` is safe here.
+- **Client passphrase flow.** All `/api/*` traffic goes through the single
+  `api()` helper in `public/app.js` (the only `fetch` call site). It
+  attaches `x-app-passphrase` from `sessionStorage` key `appPassphrase`
+  (never `localStorage`, never the URL, never logged). On a 401 it shows a
+  small modal overlay with a password input (Escape cancels, overlay
+  removed afterwards — no `window.prompt`), stores the entry in
+  `sessionStorage` only, and retries the failed call exactly once. A 503
+  `passphrase not configured` on a write throws an error carrying that
+  exact message, which the existing `alert()` call sites surface.
+
+## Setup
+
+1. In the Vercel dashboard, open this project's Settings → Environment
+   Variables and add `APP_PASSPHRASE` with a strong value you generate
+   (never commit a value, never reuse a value from another app). Apply it
+   to Production (and Preview if you use it), then redeploy.
+2. Locally, run with the variable in the environment, e.g.
+   `APP_PASSPHRASE=<your value> PORT=3000 node server.js` — do not put the
+   value in any file. Without it, reads stay open and writes return 503
+   (see above).
+3. In the browser, the first API call that needs the passphrase shows the
+   prompt; the entry lives in `sessionStorage`, so it lasts for the tab
+   session only — a new tab prompts again.
+
+## Tests
+
+```sh
+npm test
+```
+
+`tests/smoke-tests.js` boots the server and checks the homepage and
+`/api/state`; `tests/guard-tests.js` covers the passphrase gate (401/200/
+wrong header, unset 503 behaviour), the 61st-write 429, the 413 body cap,
+security headers, the client helper via a Node `vm` harness over the real
+`public/app.js` (401 → prompt → retry, Escape cancel, 503 surfacing,
+stored-passphrase attach), static helper assertions, and a no-secret sweep.
+Both spawn their own server on a test port with the obviously-fake fixture
+passphrase; the write tests mutate `data/data.json`, so restore it from
+backup afterwards if you run them against live state (it is gitignored).
+
 ## API
 
 - `GET /api/state` — progress, journal entries, reports.

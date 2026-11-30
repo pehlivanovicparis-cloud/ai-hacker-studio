@@ -56,3 +56,42 @@ from `data/seed.json` (the hosted Studio's saved Lab 1 notes were NOT copied
 3) Waste — what I'd skip next time? Reading the full report file for
    content I mostly already had in studio.html; next time skim the report
    for deltas only.
+
+## 2026-11-24 hardening (local only; not deployed by this change)
+
+- Passphrase gate + write rate limit at the top of the exported handler in
+  `server.js` (choke point, before routing/state): `APP_PASSPHRASE` read
+  fresh per request, `x-app-passphrase` compared via SHA-256 +
+  `timingSafeEqual`, 401 with no state access; unset → GETs open, writes
+  503. Rate limit 60 writes/IP/fixed 60s window, 429, passphrase checked
+  first, fail-open on counter-store errors. Counters via new
+  `getRaw`/`setRaw` in `lib/store.js` (KV REST API in KV mode, module-level
+  in-memory Map in file mode; orphaned old-window keys left behind).
+- Body cap kept at 1,000,000 chars; oversize now maps to 413 (reader drains
+  instead of destroying the request, which previously dropped the
+  connection before any response). Field audit: every writable string
+  field was already capped — no new caps, none loosened (see README).
+- Security headers (incl. CSP `default-src 'self'; script-src 'self'`, CSP
+  verified clean by grep) in both `server.js` and `vercel.json`.
+- Client: single `api()` helper attaches the passphrase from
+  `sessionStorage`, prompts with a password modal on 401 and retries once,
+  surfaces the exact 503 message. No `localStorage`, no `window.prompt`.
+- Tests: `tests/smoke-tests.js` (Ran 8, Passed 8, Failed 0) and
+  `tests/guard-tests.js` (Ran 82, Passed 82, Failed 0), wired as
+  `npm test`. Client-helper checks at vm-harness level over the real
+  `app.js` (401→prompt→retry, Escape cancel, 503, stored attach). No-secret
+  sweep 0 hits outside tests/. Curl-proved locally on port 3321 with the
+  fixture passphrase: 401/200/429/413 + headers. `data/data.json` (sha256
+  a7e08207…) backed up before testing and restored byte-identical after;
+  hash re-verified. Nothing pushed or deployed.
+
+## Self-score (hardening)
+
+1) Goal hit? Yes — all three fixes applied with identical semantics, tests
+   green, data.json byte-identical, no deploy claimed.
+2) Tools right? Yes — grep verification before CSP, vm harness over the
+   real client file instead of static-only assertions, curl proof after.
+3) Waste — what I'd skip next time? The first test run's two failures were
+   test-code bugs (Map.get vs getItem, a comment tripping a naive grep);
+   next time assert against the stub API I actually wrote, and strip
+   comments before literal-call greps.

@@ -266,13 +266,86 @@ const progressByKey = () => {
   return m;
 };
 
-async function api(path, method, body) {
+// Passphrase prompt: small modal overlay with a password input.
+// Promise-based; Escape (or Cancel) resolves null and the overlay is
+// removed afterwards. No window.prompt, no plaintext echo. The entered
+// value is stored in sessionStorage only, by the caller.
+function askPassphrase() {
+  return new Promise((resolve) => {
+    let settled = false;
+    const overlay = document.createElement('div');
+    overlay.className = 'passphrase-overlay';
+    const dialog = document.createElement('div');
+    dialog.className = 'passphrase-dialog';
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-label', 'App passphrase');
+    const label = document.createElement('label');
+    label.textContent = 'Enter the app passphrase to continue.';
+    const input = document.createElement('input');
+    input.type = 'password';
+    input.setAttribute('autocomplete', 'current-password');
+    const okBtn = document.createElement('button');
+    okBtn.textContent = 'Unlock';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.textContent = 'Cancel';
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      if (typeof overlay.remove === 'function') overlay.remove();
+      else if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      resolve(value);
+    };
+    okBtn.addEventListener('click', () => finish(input.value));
+    cancelBtn.addEventListener('click', () => finish(null));
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') finish(input.value);
+      if (e.key === 'Escape') finish(null);
+    });
+    overlay.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') finish(null);
+    });
+    dialog.appendChild(label);
+    dialog.appendChild(input);
+    dialog.appendChild(okBtn);
+    dialog.appendChild(cancelBtn);
+    overlay.appendChild(dialog);
+    document.body.appendChild(overlay);
+    if (typeof input.focus === 'function') input.focus();
+  });
+}
+
+// Single choke point for ALL /api/* traffic: no other fetch call may bypass
+// this helper. Attaches x-app-passphrase from sessionStorage key
+// 'appPassphrase' (never localStorage, never the URL, never logged). On a
+// 401 it prompts once, stores the entry in sessionStorage only, and retries
+// the failed call exactly once. A 503 'passphrase not configured' on a write
+// throws an Error carrying that exact message, which callers surface via
+// their existing alert()/status handling. Return contract unchanged: the
+// parsed JSON body on success, otherwise a thrown Error.
+async function api(path, method, body, _retried, _passphrase) {
+  const headers = { 'Content-Type': 'application/json' };
+  let stored = _passphrase !== undefined ? _passphrase : null;
+  if (stored === null) {
+    try { stored = sessionStorage.getItem('appPassphrase'); } catch (e) { stored = null; }
+  }
+  if (stored) headers['x-app-passphrase'] = stored;
   const res = await fetch(path, {
     method: method || 'GET',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && !_retried) {
+    const entered = await askPassphrase();
+    if (entered === null || entered === '') {
+      throw new Error(data.error || ('Request failed: ' + res.status));
+    }
+    try { sessionStorage.setItem('appPassphrase', entered); } catch (e) { /* storage unavailable: retry once without persisting */ }
+    return api(path, method, body, true, entered);
+  }
+  if (res.status === 503 && data && data.error === 'passphrase not configured') {
+    throw new Error('passphrase not configured');
+  }
   if (!res.ok) throw new Error(data.error || ('Request failed: ' + res.status));
   return data;
 }
