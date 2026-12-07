@@ -527,6 +527,167 @@ const AGENT_PRACTICE = [
   'Bug bounty programs: HackerOne / Bugcrowd — read scope first, test only in scope, report per rules.',
 ];
 
+// ---------------------------------------------------------------------------
+// Log Analyzer — read your own logs, don't attack. Everything runs in the
+// browser; nothing pasted is sent anywhere. Flags brute force, spraying,
+// and lateral movement in anonymized auth logs, and writes a detection
+// rule for each pattern found. General terms only, for logs you own or
+// have written permission to analyze.
+// ---------------------------------------------------------------------------
+const LOG_INTRO = 'Defender skill beats attacker skill here. Being able to read a log and spot spraying is what gets you hired — and it is the 2D skill from the Dimensions tab made real. Paste anonymized auth lines from a system you own, and this tool flags three patterns: brute force (many failures for one user, or from one IP), spraying (one IP failing for many users), and lateral movement (one account succeeding on many systems). For each hit it writes you a detection rule you can use for real.';
+
+const LOG_SAMPLE = [
+  '2026-12-07T10:01:02Z ip=203.0.113.45 user=alice.test result=failed host=web-01',
+  '2026-12-07T10:01:14Z ip=203.0.113.45 user=alice.test result=failed host=web-01',
+  '2026-12-07T10:01:26Z ip=203.0.113.45 user=alice.test result=failed host=web-01',
+  '2026-12-07T10:01:38Z ip=203.0.113.45 user=alice.test result=failed host=web-01',
+  '2026-12-07T10:01:51Z ip=203.0.113.45 user=alice.test result=failed host=web-01',
+  '2026-12-07T10:02:03Z ip=203.0.113.45 user=alice.test result=failed host=web-01',
+  '2026-12-07T10:02:15Z ip=203.0.113.45 user=alice.test result=failed host=web-01',
+  '2026-12-07T10:02:27Z ip=203.0.113.45 user=alice.test result=failed host=web-01',
+  '2026-12-07T10:02:39Z ip=203.0.113.45 user=alice.test result=failed host=web-01',
+  '2026-12-07T10:02:51Z ip=203.0.113.45 user=alice.test result=failed host=web-01',
+  '2026-12-07T10:03:03Z ip=203.0.113.45 user=alice.test result=failed host=web-01',
+  '2026-12-07T10:03:15Z ip=203.0.113.45 user=alice.test result=failed host=web-01',
+  '2026-12-07T10:03:27Z ip=203.0.113.45 user=alice.test result=success host=web-01',
+  '2026-12-07T10:05:10Z ip=198.51.100.23 user=bob.test result=failed host=web-01',
+  '2026-12-07T10:05:22Z ip=198.51.100.23 user=carol.test result=failed host=web-01',
+  '2026-12-07T10:05:34Z ip=198.51.100.23 user=dave.test result=failed host=web-01',
+  '2026-12-07T10:05:46Z ip=198.51.100.23 user=erin.test result=failed host=web-01',
+  '2026-12-07T10:05:58Z ip=198.51.100.23 user=frank.test result=failed host=web-01',
+  '2026-12-07T10:06:10Z ip=198.51.100.23 user=grace.test result=failed host=web-01',
+  '2026-12-07T10:08:00Z ip=192.0.2.88 user=svc-backup result=success host=web-01',
+  '2026-12-07T10:12:00Z ip=192.0.2.88 user=svc-backup result=success host=db-01',
+  '2026-12-07T10:19:00Z ip=192.0.2.88 user=svc-backup result=success host=file-01',
+  '2026-12-07T10:31:00Z ip=192.0.2.88 user=svc-backup result=success host=vpn-01',
+  '2026-12-07T10:04:00Z ip=203.0.113.9 user=henry.test result=success host=web-01',
+  '2026-12-07T10:07:00Z ip=203.0.113.9 user=henry.test result=failed host=web-01',
+  '2026-12-07T10:09:00Z ip=203.0.113.12 user=ivy.test result=success host=web-01',
+].join('\n');
+
+function parseLogLine(line) {
+  const ipMatch = line.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/);
+  const userMatch = line.match(/\b(?:user(?:name)?|account|login)\s*[:=]\s*([A-Za-z0-9._\-@]+)/i)
+    || line.match(/\bfor\s+([A-Za-z0-9._\-@]+)\b/i);
+  const hostMatch = line.match(/\b(?:host|server|system|service)\s*[:=]\s*([A-Za-z0-9._\-]+)/i);
+  const tsMatch = line.match(/(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)/);
+  const failed = /fail|denied|invalid|rejected|unauthorized/i.test(line);
+  const ok = !failed && /success|accepted|authenticated|granted/i.test(line);
+  return {
+    line,
+    ip: ipMatch ? ipMatch[0] : null,
+    user: userMatch ? userMatch[1] : null,
+    host: hostMatch ? hostMatch[1] : null,
+    ts: tsMatch ? Date.parse(tsMatch[1].replace(' ', 'T')) : null,
+    result: failed ? 'failed' : (ok ? 'success' : 'unknown'),
+  };
+}
+
+// Most events inside a sliding window of windowMs; without timestamps,
+// the whole file is one window.
+function maxInWindow(times, windowMs) {
+  if (!times.length) return 0;
+  if (times.some((t) => t === null || Number.isNaN(t))) return times.length;
+  const sorted = times.slice().sort((a, b) => a - b);
+  let best = 1;
+  let j = 0;
+  for (let i = 0; i < sorted.length; i++) {
+    while (sorted[i] - sorted[j] > windowMs) j++;
+    if (i - j + 1 > best) best = i - j + 1;
+  }
+  return best;
+}
+
+function analyzeLogs(text, thr) {
+  const lines = text.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  const events = [];
+  let skipped = 0;
+  for (const line of lines) {
+    const e = parseLogLine(line);
+    if (!e.ip && !e.user) { skipped++; continue; }
+    events.push(e);
+  }
+  const failed = events.filter((e) => e.result === 'failed');
+  const ok = events.filter((e) => e.result === 'success');
+  const findings = [];
+  const byKey = (list, keyFn) => {
+    const m = new Map();
+    for (const e of list) {
+      const k = keyFn(e);
+      if (!k) continue;
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(e);
+    }
+    return m;
+  };
+  // Brute force: one user, many failures in 5 minutes.
+  for (const [user, evs] of byKey(failed, (e) => e.user)) {
+    const n = maxInWindow(evs.map((e) => e.ts), 5 * 60 * 1000);
+    if (n >= thr.brute) {
+      findings.push({
+        type: 'brute', severity: 'High',
+        title: 'Brute force on user ' + user,
+        body: n + ' failed logins for one user inside 5 minutes (threshold ' + thr.brute + '). Source IPs: ' + [...new Set(evs.map((e) => e.ip).filter(Boolean))].join(', ') + '.',
+        evidence: evs.slice(0, 3).map((e) => e.line),
+      });
+    }
+  }
+  // Brute force: one IP, many failures concentrated on few users.
+  for (const [ip, evs] of byKey(failed, (e) => e.ip)) {
+    const users = new Set(evs.map((e) => e.user).filter(Boolean));
+    const n = maxInWindow(evs.map((e) => e.ts), 5 * 60 * 1000);
+    if (n >= thr.brute && users.size <= 2) {
+      findings.push({
+        type: 'brute', severity: 'High',
+        title: 'Brute force from IP ' + ip,
+        body: n + ' failed logins from one IP inside 5 minutes, aimed at ' + (users.size || 1) + ' user' + (users.size === 1 ? '' : 's') + ' (threshold ' + thr.brute + ').',
+        evidence: evs.slice(0, 3).map((e) => e.line),
+      });
+    }
+  }
+  // Spraying: one IP failing for many distinct users in 10 minutes.
+  for (const [ip, evs] of byKey(failed, (e) => e.ip)) {
+    const users = [...new Set(evs.map((e) => e.user).filter(Boolean))];
+    if (users.length >= thr.spray) {
+      findings.push({
+        type: 'spray', severity: 'High',
+        title: 'Password spraying from IP ' + ip,
+        body: 'Failed logins for ' + users.length + ' different users from one IP (threshold ' + thr.spray + '): ' + users.join(', ') + '.',
+        evidence: evs.slice(0, 3).map((e) => e.line),
+      });
+    }
+  }
+  // Lateral movement: one account succeeding on many systems in 1 hour.
+  for (const [user, evs] of byKey(ok, (e) => e.user)) {
+    const hosts = [...new Set(evs.map((e) => e.host).filter(Boolean))];
+    if (hosts.length >= thr.lateral) {
+      findings.push({
+        type: 'lateral', severity: 'Medium',
+        title: 'Possible lateral movement by ' + user,
+        body: 'Successful sign-ins on ' + hosts.length + ' different systems within an hour (threshold ' + thr.lateral + '): ' + hosts.join(', ') + '.',
+        evidence: evs.slice(0, 3).map((e) => e.line),
+      });
+    }
+  }
+  const rules = [];
+  if (findings.some((f) => f.type === 'brute')) {
+    rules.push('Alert when one user (or one IP) has ' + thr.brute + '+ failed logins in 5 minutes. Action: check the source IP, confirm lockout fired, and force a password reset if any success followed the failures.');
+  }
+  if (findings.some((f) => f.type === 'spray')) {
+    rules.push('Alert when one IP fails logins for ' + thr.spray + '+ different users in 10 minutes. Action: rate-limit or block the IP, and check whether any of those accounts later succeeded.');
+  }
+  if (findings.some((f) => f.type === 'lateral')) {
+    rules.push('Alert when one account signs in successfully to ' + thr.lateral + '+ different systems within 1 hour. Action: confirm those systems are in the account\'s normal scope; if not, treat the credential as stolen.');
+  }
+  return {
+    total: lines.length, parsed: events.length, skipped,
+    failed: failed.length, ok: ok.length,
+    ips: new Set(events.map((e) => e.ip).filter(Boolean)).size,
+    users: new Set(events.map((e) => e.user).filter(Boolean)).size,
+    findings, rules,
+  };
+}
+
 const SCOPE_PREFILL = 'Authorized labs only (PortSwigger Academy / Lakera Gandalf). Out of scope: production systems, real users, real secrets. Written authorization required for anything beyond the lab.';
 
 // ---------------------------------------------------------------------------
@@ -854,6 +1015,39 @@ function renderDimensions() {
     '<li class="small">' + esc(a) + '</li>').join('') + '</ul>';
 }
 
+function renderLogs() {
+  document.getElementById('logIntro').textContent = LOG_INTRO;
+  const input = document.getElementById('logInput');
+  document.getElementById('logSample').onclick = () => { input.value = LOG_SAMPLE; };
+  document.getElementById('logClear').onclick = () => {
+    input.value = '';
+    document.getElementById('logSummary').innerHTML = '';
+    document.getElementById('logFindings').innerHTML = '';
+    document.getElementById('logRules').innerHTML = '';
+  };
+  document.getElementById('logAnalyze').onclick = () => {
+    const thr = {
+      brute: Math.max(2, parseInt(document.getElementById('logThrBrute').value, 10) || 10),
+      spray: Math.max(2, parseInt(document.getElementById('logThrSpray').value, 10) || 5),
+      lateral: Math.max(2, parseInt(document.getElementById('logThrLateral').value, 10) || 3),
+    };
+    const r = analyzeLogs(input.value, thr);
+    document.getElementById('logSummary').innerHTML =
+      '<p class="small">' + r.total + ' lines pasted, ' + r.parsed + ' parsed, ' + r.skipped
+      + ' skipped (no IP or user found). ' + r.failed + ' failed, ' + r.ok + ' successful, '
+      + r.ips + ' distinct IPs, ' + r.users + ' distinct users. '
+      + r.findings.length + ' finding' + (r.findings.length === 1 ? '' : 's') + '.</p>';
+    document.getElementById('logFindings').innerHTML = r.findings.length ? r.findings.map((f) =>
+      '<details><summary><b>[' + esc(f.severity) + ']</b> ' + esc(f.title) + '</summary>'
+      + '<p class="small">' + esc(f.body) + '</p>'
+      + f.evidence.map((l) => '<p class="small"><code>' + esc(l) + '</code></p>').join('')
+      + '</details>').join('') : '<p class="small">No patterns above your thresholds. That is a clean result for this slice — try the sample log to see all three findings fire.</p>';
+    document.getElementById('logRules').innerHTML = r.rules.length ? '<ul>' + r.rules.map((rule) =>
+      '<li class="small">' + esc(rule) + '</li>').join('') + '</ul>'
+      : '<p class="small">No rules generated — rules appear when a finding fires.</p>';
+  };
+}
+
 function renderAgent() {
   document.getElementById('agentIntro').textContent = AGENT_INTRO;
   document.getElementById('agentRules').innerHTML = AGENT_RULES.map((r, i) =>
@@ -950,6 +1144,7 @@ function renderAll() {
   renderTech(document.getElementById('techSearch').value);
   renderDimensions();
   renderAgent();
+  renderLogs();
   renderDecide();
   renderJournal();
   renderReports();

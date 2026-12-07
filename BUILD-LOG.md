@@ -161,3 +161,43 @@ from `data/seed.json` (the hosted Studio's saved Lab 1 notes were NOT copied
    tab; guard-trip hazards grepped before the suite ran.
 3) Waste — what I'd skip next time? Nothing material; the one-step
    data.json backup/restore worked as intended.
+
+## 2026-12-07 — Log Analyzer tab (Paris tapped "Build the log-analysis tool")
+
+- New 10th tab "Log Analyzer": paste anonymized auth logs from a system
+  you own and flag brute force (one user / one IP, 5-minute window),
+  password spraying (one IP, many users, 10-minute window), and lateral
+  movement (one account succeeding on many systems, 1-hour window).
+  Thresholds are adjustable in the UI (defaults 10 fails / 5 users /
+  3 systems). Each hit ships with a detection rule written in plain
+  language. Without timestamps the whole file counts as one window.
+- Privacy by design: analysis runs entirely in the browser; nothing
+  pasted is sent, stored, or logged. UI says so and reminds you to
+  anonymize usernames and IPs first and to paste only logs you own or
+  have written permission to analyze.
+- Sample log (26 lines, documentation-range IPs, fake test users)
+  exercises all three patterns: 12 fails + 1 success for alice.test
+  from 203.0.113.45, 6-user spray from 198.51.100.23, svc-backup
+  succeeding on web-01 / db-01 / file-01 / vpn-01.
+- Files: `public/index.html` (tab + panel + textarea/controls),
+  `public/app.js` (LOG_SAMPLE, parseLogLine, maxInWindow, analyzeLogs,
+  renderLogs, wired into `renderAll()`), `README.md` (tab list). No
+  API, server, or state changes. No new fetch calls. User-pasted lines
+  are rendered only through `esc()`.
+- Verification: functional test in a vm harness over the real app.js —
+  sample log yields 4 findings (2 brute + spray + lateral) and 3 rules;
+  no-timestamp fallback fires; clean log yields 0 findings.
+  `npm test` — smoke 8/8, guard 82/82, exit 0. `data/data.json`
+  backed up to a file copy before testing and restored byte-identical
+  after.
+
+## Self-score (log analyzer tab)
+
+1) Goal hit? Yes — tool built, functional test passed, suite green,
+   served locally and verified.
+2) Tools right? Yes — vm harness mirrored the repo's own guard-test DOM
+   stub (Proxy form controls); the first stub failed on reportForm.scope
+   and the fix was to copy the repo's pattern, not weaken the test.
+3) Waste — what I'd skip next time? Nothing material; the throwaway
+   functional test was worth it — it caught nothing, which is the point:
+   the analyzer worked first run against real code.

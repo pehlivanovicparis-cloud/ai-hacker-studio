@@ -32,6 +32,10 @@ without explicit written authorization.
   scribe, allow-lists, secrets, rate limits), agent role per dimension,
   research with full logging, copyable prompt templates, pre-flight
   checklist, and where to practice legally.
+- **Log Analyzer** — paste anonymized auth logs from a system you own and
+  flag brute force, password spraying, and lateral movement, with a
+  detection rule for each hit. Runs entirely in the browser; nothing you
+  paste is sent anywhere.
 - **Decision Studio** — 8 field situations, each with what to read, what
   moves to try, and what defense to recommend.
 - **Prompt Journal** — log prompts with Arcanum classification fields.
