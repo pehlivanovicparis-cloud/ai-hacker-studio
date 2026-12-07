@@ -113,6 +113,10 @@ const SECURITY_HEADERS = {
   // Curated content is rendered via innerHTML but every user/state value
   // passes through esc(). See README.md for the CSP decision.
   'Content-Security-Policy': "default-src 'self'; script-src 'self'",
+  // HSTS: Vercel already sends this on its own domains; this covers a
+  // self-hosted HTTPS run. Browsers ignore it over plain HTTP, so local
+  // development is unaffected.
+  'Strict-Transport-Security': 'max-age=63072000; includeSubDomains',
 };
 
 function setSecurityHeaders(res) {
@@ -125,12 +129,17 @@ function sha256(value) {
   return crypto.createHash('sha256').update(value, 'utf8').digest();
 }
 
-// First entry of x-forwarded-for, else the socket address; sanitized for
-// use as part of a store key and capped at 64 chars.
+// Last entry of x-forwarded-for — the address the nearest trusted proxy
+// appended — else the socket address; sanitized for use as part of a store
+// key and capped at 64 chars. The FIRST entry is client-controlled (anyone
+// can prepend arbitrary addresses), so it must never be the rate-limit key.
 function clientIp(req) {
   const forwarded = req.headers['x-forwarded-for'];
   let ip = '';
-  if (typeof forwarded === 'string') ip = forwarded.split(',')[0].trim();
+  if (typeof forwarded === 'string') {
+    const parts = forwarded.split(',').map((s) => s.trim()).filter(Boolean);
+    if (parts.length) ip = parts[parts.length - 1];
+  }
   if (!ip && req.socket && req.socket.remoteAddress) ip = req.socket.remoteAddress;
   ip = String(ip || 'unknown').replace(/[^A-Za-z0-9.:_-]/g, '').slice(0, 64);
   return ip || 'unknown';
@@ -233,14 +242,31 @@ function readBody(req) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8' };
 
 function serveStatic(req, res, urlPath) {
-  let rel = urlPath === '/' ? 'index.html' : decodeURIComponent(urlPath.slice(1));
+  let rel;
+  try {
+    rel = urlPath === '/' ? 'index.html' : decodeURIComponent(urlPath.slice(1));
+  } catch (e) {
+    return sendText(res, 400, 'Bad request', 'text/plain; charset=utf-8');
+  }
   rel = path.normalize(rel).replace(/^(\.\.[\/\\])+/, '');
   const file = path.join(PUBLIC_DIR, rel);
   if (!file.startsWith(PUBLIC_DIR) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
     return sendText(res, 404, 'Not found', 'text/plain; charset=utf-8');
   }
-  const ext = path.extname(file);
-  sendText(res, 200, fs.readFileSync(file), MIME[ext] || 'application/octet-stream');
+  // Resolve symlinks: a link inside public/ pointing outside must not be
+  // served, even though isFile() passes for it.
+  let real;
+  try {
+    real = fs.realpathSync(file);
+  } catch (e) {
+    return sendText(res, 404, 'Not found', 'text/plain; charset=utf-8');
+  }
+  const realPublic = fs.realpathSync(PUBLIC_DIR);
+  if (real !== realPublic && !real.startsWith(realPublic + path.sep)) {
+    return sendText(res, 404, 'Not found', 'text/plain; charset=utf-8');
+  }
+  const ext = path.extname(real);
+  sendText(res, 200, fs.readFileSync(real), MIME[ext] || 'application/octet-stream');
 }
 
 // ---------------------------------------------------------------------------
@@ -464,7 +490,10 @@ module.exports = handler;
 if (require.main === module) {
   const server = http.createServer((req, res) => {
     handler(req, res).catch((e) => {
-      if (!res.headersSent) sendJson(res, 500, { ok: false, error: 'internal error: ' + e.message });
+      // Generic message to the client: internal error text can carry local
+      // paths (filesystem / KV errors). Log the detail server-side only.
+      console.error('handler error:', e);
+      if (!res.headersSent) sendJson(res, 500, { ok: false, error: 'internal error' });
     });
   });
   const PORT = Number(process.env.PORT) || 3000;

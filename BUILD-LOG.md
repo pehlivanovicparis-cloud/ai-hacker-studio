@@ -201,3 +201,46 @@ from `data/seed.json` (the hosted Studio's saved Lab 1 notes were NOT copied
 3) Waste — what I'd skip next time? Nothing material; the throwaway
    functional test was worth it — it caught nothing, which is the point:
    the analyzer worked first run against real code.
+
+## 2026-12-07 — Defensive review fixes (Paris: "Yes, apply the code fixes")
+
+- Live defensive review of server.js + lib/store.js + api/index.js found
+  1 medium (live state, not code) and 5 code items. Applied the 5 code
+  fixes; the medium (reads open, passphrase not set) stays Paris's step.
+- Fix 1 — rate-limit key: `clientIp()` now takes the LAST
+  x-forwarded-for entry (the one the nearest trusted proxy appended);
+  the first entry is client-controlled and must never be the key.
+- Fix 2 — 500s no longer leak internals: the top-level catch returns a
+  generic `internal error` and logs the detail server-side with
+  console.error. (Read-body errors were already safe fixed strings.)
+- Fix 3 — malformed percent-encoding: `decodeURIComponent` in
+  `serveStatic` is wrapped in try/catch and answers 400 instead of
+  throwing out of the handler.
+- Fix 4 — symlink escape closed: `serveStatic` resolves the real path
+  and re-checks the PUBLIC_DIR prefix, so a link inside public/
+  pointing outside is answered 404.
+- Fix 5 — HSTS: `Strict-Transport-Security: max-age=63072000;
+  includeSubDomains` added to SECURITY_HEADERS and to vercel.json, so
+  the README's "same values" claim stays true. Harmless over plain
+  HTTP locally; Vercel already sent it on its own domains.
+- NOT changed: the rate-limit counter TOCTOU (informational, accepted —
+  no atomic increment exists in this store) and the passphrase itself.
+- Tests: 7 new guard checks — HSTS asserted on all 3 header-checked
+  responses, 400 on bad encoding, 404 on an escaping symlink (created
+  and removed inside the test), 429 kept when only the first
+  x-forwarded-for entry changes, 200 when the last entry changes.
+  `npm test` — smoke 8/8, guard 89/89 (was 82), exit 0.
+  `data/data.json` backed up to a file copy before testing and restored
+  byte-identical after. No leftover test symlink.
+- Local serve verification: HSTS present on homepage, bad encoding 400,
+  symlink 404, traversal still 404, homepage 200.
+
+## Self-score (defensive review fixes)
+
+1) Goal hit? Yes — all 5 code fixes applied, tested, verified locally.
+2) Tools right? Yes — tests-first in the repo's own pattern: new checks
+   written against the fix, suite green first run; README + vercel.json
+   kept in step with the header change so docs don't lie.
+3) Waste — what I'd skip next time? Nothing material; the one early
+   edit miss (stale CSP comment text) was caught by reading the file
+   instead of guessing the anchor.

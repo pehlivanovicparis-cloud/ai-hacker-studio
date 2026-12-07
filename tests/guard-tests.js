@@ -79,6 +79,7 @@ const EXPECTED_HEADERS = {
   'referrer-policy': 'same-origin',
   'permissions-policy': 'camera=(), microphone=(), geolocation=()',
   'content-security-policy': "default-src 'self'; script-src 'self'",
+  'strict-transport-security': 'max-age=63072000; includeSubDomains',
 };
 
 function checkSecurityHeaders(name, res) {
@@ -120,6 +121,23 @@ async function httpTests() {
     const home = await fetch(BASE + '/');
     check('static homepage 200 without header', home.status === 200, 'status=' + home.status);
     checkSecurityHeaders('static homepage', home);
+
+    // Malformed percent-encoding in the path is a 400, not a 500/crash.
+    const badEnc = await fetch(BASE + '/%E0%A4%A');
+    await badEnc.text().catch(() => {});
+    check('malformed percent-encoding is 400', badEnc.status === 400, 'status=' + badEnc.status);
+
+    // A symlink inside public/ pointing outside must not be served.
+    const linkPath = path.join(ROOT, 'public', '__guard-test-link__');
+    try { fs.unlinkSync(linkPath); } catch (e) { /* not present */ }
+    try {
+      fs.symlinkSync(path.join(ROOT, 'data', 'data.json'), linkPath);
+      const linkRes = await fetch(BASE + '/__guard-test-link__');
+      await linkRes.text().catch(() => {});
+      check('symlink escaping public/ is 404', linkRes.status === 404, 'status=' + linkRes.status);
+    } finally {
+      try { fs.unlinkSync(linkPath); } catch (e) { /* already gone */ }
+    }
 
     const noHeader = await fetch(BASE + '/api/state');
     const noHeaderBody = await noHeader.json().catch(() => ({}));
@@ -189,6 +207,22 @@ async function httpTests() {
       body: writePayload,
     });
     check('different IP still writes (per-IP limit)', otherIp.status === 200, 'status=' + otherIp.status);
+    // Rate-limit key is the LAST x-forwarded-for entry (the one the nearest
+    // trusted proxy appended), not the client-controlled first entry.
+    const spoofedFirst = await fetch(BASE + '/api/progress', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...HEADERS, 'x-forwarded-for': 'spoofed-first, test-guard-429' },
+      body: writePayload,
+    });
+    await spoofedFirst.text().catch(() => {});
+    check('same last entry still 429 despite different first entry', spoofedFirst.status === 429, 'status=' + spoofedFirst.status);
+    const freshLast = await fetch(BASE + '/api/progress', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...HEADERS, 'x-forwarded-for': 'test-guard-429, test-guard-last-fresh' },
+      body: writePayload,
+    });
+    await freshLast.text().catch(() => {});
+    check('different last entry gets a fresh budget (200)', freshLast.status === 200, 'status=' + freshLast.status);
 
     // --- 413 on a >1MiB body (distinct test IP) ---
     const bigBody = JSON.stringify({ key: 'lab-1', status: 'done', notes: 'x'.repeat(1000001) });

@@ -96,10 +96,12 @@ are not gated (they only gain the security headers below).
 - **Write rate limit.** POST/DELETE/PUT to `/api/*` are limited to 60 writes
   per client IP per fixed 60-second window (`Math.floor(Date.now()/60000)`).
   The 61st write gets `429 {"ok":false,"error":"rate limited"}`. The IP is
-  the first entry of `x-forwarded-for`, else the socket address, sanitized
-  and capped at 64 chars. Reads are never rate-limited, and the passphrase
-  check runs first, so unauthenticated requests consume no budget. Counters
-  live in `lib/store.js` `getRaw`/`setRaw` (`rl:<window>:<ip>` holding
+  the last entry of `x-forwarded-for` (the one the nearest trusted proxy
+  appended — the first entry is client-controlled and must never be the
+  key), else the socket address, sanitized and capped at 64 chars. Reads
+  are never rate-limited, and the passphrase check runs first, so
+  unauthenticated requests consume no budget. Counters live in
+  `lib/store.js` `getRaw`/`setRaw` (`rl:<window>:<ip>` holding
   `{"count": n}`): Vercel KV when KV env is set, otherwise a module-level
   in-memory Map. Orphaned old-window keys are left behind (acceptable — they
   are small and keyed by window). If the counter store throws, the guard
@@ -120,7 +122,8 @@ are not gated (they only gain the security headers below).
 - **Security headers.** Every response (local and production) carries:
   `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
   `Referrer-Policy: same-origin`,
-  `Permissions-Policy: camera=(), microphone=(), geolocation=()`, and a
+  `Permissions-Policy: camera=(), microphone=(), geolocation=()`,
+  `Strict-Transport-Security: max-age=63072000; includeSubDomains`, and a
   Content-Security-Policy (see below). The same values are declared in
   `vercel.json` `headers` for source `/(.*)`.
 - **Content-Security-Policy decision.** CSP is
