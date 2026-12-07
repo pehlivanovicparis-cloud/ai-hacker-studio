@@ -95,3 +95,36 @@ from `data/seed.json` (the hosted Studio's saved Lab 1 notes were NOT copied
    test-code bugs (Map.get vs getItem, a comment tripping a naive grep);
    next time assert against the stub API I actually wrote, and strip
    comments before literal-call greps.
+
+## 2026-12-07 — Dimensions × Brute Force tab (Paris: "add to our studio")
+
+- New 8th tab "Dimensions × Brute Force": the 0D-to-10D model from the two
+  Dimensions PDFs Paris shared (dimensions guide + brute-force mapping),
+  written in Cosmo's voice per SOUL.md (story-first, expert depth, first
+  person intro; defender-first framing).
+- Content: intro + core formula (keyspace, time-to-crack, entropy) + the
+  rule (attackers climb to gain options, defenders climb to take them away);
+  all 11 dimensions, each with idea / brute-force translation / attacker
+  view / defender view / one-liner; brute-force math (online lockout,
+  offline hashes, smart-beats-dumb); 10-item defender checklist; 8-item
+  attacker checklist scoped to legal testing only (own systems / written
+  permission / lab / CTF / bug bounty scope).
+- Deliberately general terms only, per the studio's own rule: no exploit
+  payload strings (the PDF's SQLi tautology is described, not quoted).
+- Files: `public/index.html` (tab + panel), `public/app.js` (DIMENSIONS
+  data + `renderDimensions()`, wired into `renderAll()`), `README.md`
+  (tab list). No API, server, or state changes. No new fetch calls.
+- Tests: `npm test` — smoke 8/8, guard 82/82, exit 0. `data/data.json`
+  restored byte-identical after testing (only the test-run timestamp moved).
+- Lab 2 execution rules unchanged: Paris drives, Cosmo scores. This module
+  is study content, not a lab unlock.
+
+## Self-score (dimensions tab)
+
+1) Goal hit? Yes — module built, tests green, served locally and verified.
+2) Tools right? Yes — edits followed the existing data-array + render
+   pattern; guard-test trip hazards (fetch count, secret sweep, inline
+   handlers) checked by grep before running the suite.
+3) Waste — what I'd skip next time? The first `npm test` run rewrote
+   data.json's timestamp and I restored it twice; next time snapshot the
+   file bytes to a backup copy first and restore from that in one step.

@@ -23,6 +23,10 @@ without explicit written authorization.
   passes), plus the 5-step Phase 2 playbook.
 - **Technique Library** — 24 Arcanum techniques, searchable across the four
   taxonomy axes (intent, technique, evasion, input channel).
+- **Dimensions × Brute Force** — the 0D-to-10D attack model: each dimension
+  mapped to a brute-force concept with attacker view, defender view, the
+  core keyspace math, a defender checklist, and a legal-testing-only
+  attacker checklist. Learn it as a defender first.
 - **Decision Studio** — 8 field situations, each with what to read, what
   moves to try, and what defense to recommend.
 - **Prompt Journal** — log prompts with Arcanum classification fields.

@@ -254,6 +254,143 @@ const FIXES = {
   sanitize: 'Encode LLM output, use a CSP, never innerHTML LLM text.',
 };
 
+// ---------------------------------------------------------------------------
+// Dimensions x Brute Force — 0D to 10D attack model.
+// A mental model: each dimension adds a new axis to search, or a new way to
+// shrink the search. Attackers climb dimensions to get more options;
+// defenders climb dimensions to take options away. General terms only,
+// for authorized labs and systems you own or have permission to test.
+// ---------------------------------------------------------------------------
+const DIM_INTRO = 'I think about brute force as a search problem. A point becomes a line becomes a plane, and every step up adds a new axis to search — or a new way to shrink the search. This is my map of that idea applied to passwords and logins: each dimension is a real attacker move on one side and a real defense on the other. Learn it as a defender first. The attacker view is here so you can see the move coming, not so you can use it on anyone else\'s system.';
+const DIM_FORMULA = [
+  'Brute force is a search problem. Every dimension adds a new axis to search — or a new way to shrink the search.',
+  'Keyspace = Charset ^ Length. A 4-digit PIN using digits 0-9 has 10 ^ 4 = 10,000 possibilities.',
+  'Time to crack = Keyspace / guesses per second. At 1,000 guesses a second that PIN takes at most 10 seconds. With a lockout after 5 tries, it takes effectively forever.',
+  'Entropy = Length x log2(Charset). Length beats complexity almost every time — a long passphrase beats a short "complex" password.',
+];
+const DIM_RULE = 'Attackers climb dimensions to get more options. Defenders climb dimensions to take options away. A password alone is 0D. A system with MFA, lockouts, monitoring and zero trust is 8D-9D defense.';
+
+const DIMENSIONS = [
+  {
+    n: 0, name: 'The Single Point — One Secret, One Target',
+    idea: 'A point with no size. Just a position.',
+    translation: 'One password. One PIN. One API key. One secret — that is it.',
+    attacker: 'If there is only one secret and you get it, you are in. No chain, no pivoting needed. That is why leaked passwords are so dangerous: one point is enough. A 4-digit door code. A Wi-Fi password. A single admin password with no second factor. A hard-coded key sitting in code.',
+    defender: 'Never let a whole system depend on one point — that is a single point of failure. Add a second factor. Rotate keys. Do not hard-code secrets. If one point falls, the system must still hold.',
+    line: 'One secret = one point. Lose it, lose all.',
+  },
+  {
+    n: 1, name: 'The Line — Linear Brute Force',
+    idea: 'A line. Length only. Forward / back only.',
+    translation: 'Try passwords one after another, in order, until one works. Classic brute force.',
+    attacker: 'Pick a charset and a length, then try every combination — or walk a wordlist in order. A 6-character lowercase password is 26 ^ 6 = 308 million combos: under a second offline at a billion guesses a second, years online at 5 guesses a second with lockout. Online systems are slow. Offline hash cracking is fast — once the hashes are already stolen.',
+    defender: 'Slow the line down. Rate-limit logins. Lock the account after a set number of failed tries. Use CAPTCHA. Use long passwords and passphrases. Hash passwords with bcrypt or Argon2 so offline cracking is slow. Never let an attacker try millions of guesses for free.',
+    line: 'Line = try one by one. Slow it down.',
+  },
+  {
+    n: 2, name: 'The Plane — The Grid Attack',
+    idea: 'A plane. Length + width. You can turn, but you cannot leave the plane.',
+    translation: 'Now there are TWO axes: usernames x passwords. That is a grid, not a line.',
+    attacker: 'Credential stuffing: take millions of leaked username + password pairs from one breach and try them on another site — people reuse passwords, so the grid works. Password spraying, the flipped grid: one common password tried across many users, so no single account hits its lockout. Username enumeration: error messages that say "user not found" versus "wrong password" tell you which accounts exist. The math explodes fast: 1,000 users x 1,000 passwords = 1,000,000 combos.',
+    defender: 'Do not leak which part is wrong — use one generic error: "Invalid login." Block IPs doing grid attacks. Detect spraying: many users, one password, many failures. Force unique passwords plus MFA. Check logins against known breach lists.',
+    line: 'Grid = users x passwords. Stop stuffing and spraying.',
+  },
+  {
+    n: 3, name: 'The World — The Real System',
+    idea: 'Our world. Length + width + thickness. Distance, size, shape.',
+    translation: 'A real login is not just user + password. It is user + password + device + location + behavior + time of day.',
+    attacker: 'In 3D, brute force alone is not enough — you have to look real. Steal a session cookie and skip the password entirely. Spoof the device. Use residential proxies to look like you are in the right city. Swap the SIM to take over the phone number that receives the MFA code. Phish the password AND the MFA code together in real time. The shape of the attack matters: a login from a new device in a new country at 3 AM looks wrong even if the password is right.',
+    defender: 'Use risk-based auth. Flag impossible travel — a login in New York, then Tokyo ten minutes later. Require step-up auth for new devices. Bind sessions to device and IP. Use phishing-resistant MFA (passkeys / FIDO2), not SMS codes.',
+    line: 'World = device + behavior + location. Look real or get flagged.',
+  },
+  {
+    n: 4, name: 'Time — Time Is the Weapon',
+    idea: 'Time. Past + present + future on one line. A one-way river. It flows at different speeds.',
+    translation: 'In cybersecurity, time decides everything. Whoever controls time controls brute force.',
+    attacker: 'Replay: capture a valid login, token or one-time code and play it back later — if the token never expires, time does not protect you. Timing: measure how long the system takes to answer — if "wrong user" is faster than "wrong password", you just learned which users exist. Time-based codes change every 30 seconds, but phishing steals them in real time. Old passwords that never expire are gold — breached passwords still work years later if never changed. And rate limiting is time dilation for the attacker: one try per second, a 15-minute lockout, exponential backoff — time itself slows down.',
+    defender: 'Make time your ally. Short-lived tokens (minutes, not days). Short one-time-code expiry. Lockout plus exponential backoff. Rotate secrets. Force a password change after a breach. Log timestamps — time is your forensic trail.',
+    line: 'Time = expiry + lockout + replay. Control time, control brute force.',
+  },
+  {
+    n: 5, name: 'Branching Choices — Every Choice Splits a Universe',
+    idea: 'A massive tree. Every branch is a choice. Every choice creates a new universe.',
+    translation: 'Every password choice, every wordlist choice, every target choice branches the attack.',
+    attacker: 'Dictionary tree: start from a big wordlist, then branch — leetspeak, years, company names, seasons, keyboard walks. Spraying tree: one password branches to thousands of users, one user branches to thousands of passwords. Social-engineering branch: pet name, birthday, team, city, kids — people build passwords from their life, so their life IS the wordlist. In 5D you can see all the branches but you cannot jump between them: you still have to walk each one — unless good intel prunes the tree.',
+    defender: 'Prune the attacker\'s tree. Ban common passwords and breached passwords. Ban personal info in passwords. Use passphrases that appear in no wordlist. Use MFA so even a correct branch does not open the door.',
+    line: 'Tree = every choice branches. Make your password unpredictable.',
+  },
+  {
+    n: 6, name: 'Fold / Jump Worlds — Lateral Movement',
+    idea: 'Parallel worlds are no longer cut off. Fold two together and step straight into another.',
+    translation: 'Get one account, then jump to another. Get one machine, then jump to the whole network.',
+    attacker: 'Phish one low-level employee, take the VPN, find admin credentials in a document, jump to admin, jump to the domain controller — each jump folds two worlds together. Credential reuse jumps worlds: the same password on personal mail and work admin. Pass-the-hash or pass-the-ticket reuses a stolen hash or ticket to jump systems without the password at all. Privilege escalation folds a normal user up to admin.',
+    defender: 'Stop the jumps. Segment networks. Least privilege: no user should be able to jump to admin. Unique credentials per system. No credentials in docs, code or tickets. Monitor for lateral movement: why is HR\'s laptop talking to the domain controller at 2 AM?',
+    line: 'Fold = lateral movement. Stop the jumps.',
+  },
+  {
+    n: 7, name: 'The Library — The Whole Attack Surface',
+    idea: 'A vast cosmic library. Every book is its own universe — different beginnings, different laws of physics.',
+    translation: 'Every app, API, cloud bucket, IoT device, vendor and employee is its own universe with its own rules.',
+    attacker: 'The attacker is the librarian. Open every book: website, API, mobile app, forgotten subdomain, test server, public bucket, code repo, VPN, printer, camera. Each one has different laws — different auth, different bugs, different configs. Defenders protect the main book. Attackers find the dusty book nobody reads. One weak universe is enough.',
+    defender: 'Know your own library. Inventory EVERYTHING: domains, subdomains, APIs, cloud buckets, test servers, vendors, IoT. Shut down what you do not need. Patch everything, not just the main app. External attack-surface management. Bug bounty to find the dusty books first.',
+    line: 'Library = whole attack surface. Find the dusty book first.',
+  },
+  {
+    n: 8, name: 'The Web — Everything Connects',
+    idea: 'All those universes weave into one massive web. Big events in one can spark another.',
+    translation: 'Breaches do not stay in one universe. They ripple through the web.',
+    attacker: 'Supply chain: hack a small vendor that has access to the big company; poison one update and infect thousands. Trust graph: company A trusts B, B trusts C — hack C and ride the trust chain to A; single sign-on and "login with" tokens open many webs at once. Credential cascade: breach a forum, get emails and passwords, those passwords work on bank, email and cloud, and email reset lets you take over everything else. Graph and open-source intel: org charts, contributors, DNS records, certificate logs — the web is visible if you know where to look.',
+    defender: 'Think in graphs, not silos. Zero trust: never trust just because you are "inside". Verify every hop. Limit vendor access. Monitor third-party connections. If one node falls, it must NOT cascade. Segment, isolate, and keep a kill-switch for trust.',
+    line: 'Web = trust cascades. One breach sparks another.',
+  },
+  {
+    n: 9, name: 'The Creator — Rewrite the Rules',
+    idea: 'Beyond reality itself. The whole multiverse is one sheet. Fold it, rewrite the laws, create a new universe.',
+    translation: 'Stop guessing passwords. Change the system so passwords do not matter.',
+    attacker: 'Auth bypass: a crafted login input that makes the check always true — no password needed, you rewrote the rule. Zero-day: a bug nobody knows about — you do not force the door, you walk through a wall nobody knew existed. Backdoor and persistence: a hidden admin account, a web shell — you did not break in, you became part of the system. Social engineering at 9D: call the helpdesk, pretend to be the CEO, get a reset — you hacked the human rulebook, not the computer. Implementation flaws: a weak random-number generator, broken session logic, a token check that accepts "none" — the math is right, the implementation is wrong, so you rewrite reality.',
+    defender: 'Assume bypass is possible. Code review, pentest, secure coding (parameterized queries, proper auth checks). Patch fast. Log auth-bypass attempts. Train humans — the helpdesk is a firewall too. Bug bounty for zero-days. Never trust client-side checks alone.',
+    line: 'Creator = rewrite the rules. Bypass beats brute force.',
+  },
+  {
+    n: 10, name: 'Collapse to One Point — Total Compromise, or Total Defense',
+    idea: 'No direction. Time no longer flows. Every possibility collapses back into a single point. End = Beginning.',
+    translation: 'At 10D, everything collapses to one point. For an attacker, that is total takeover. For a defender, that is total lockdown.',
+    attacker: 'Domain admin, root, cloud owner: one point controls everything. Steal the domain admin, the cloud root key, the password-manager master password or the single sign-on admin, and every universe collapses into your hands. That is why attackers hunt for the keys to the kingdom. Ransomware at 10D encrypts everything and exfiltrates everything, collapsing the whole company to one point: pay or lose it all.',
+    defender: 'The flip side: collapse ALL access to one well-guarded point — hardware keys, passkeys, zero trust, one audited identity provider — and the attacker has only one point to attack, while you can defend it with everything you have. Protect the single point like your life depends on it, because the system does: hardware MFA for admins, no standing admin access (just-in-time), break-glass accounts in a vault, offline backups, an incident response plan. If the kingdom falls, you must be able to rebuild from zero.',
+    line: 'Collapse = one point controls all. Protect it or lose it all.',
+  },
+];
+
+const DIM_MATH = [
+  'Online brute force (with lockout): if a system allows 5 tries then locks for 15 minutes, an attacker gets about 480 tries a day. A 6-digit PIN (1 million combos) would take about 5.7 years. An 8-character password is effectively uncrackable online.',
+  'Offline brute force (stolen hashes): no lockout. A GPU can try billions of guesses a second. That is why hashing matters: bcrypt or Argon2 with salt makes each guess slow. And why leaked hashes are an emergency — change passwords immediately.',
+  'Smart brute force beats dumb brute force: attackers do not try random, they try human. The top 10,000 passwords cover a huge share of real users. Add personal info, company info and seasons, and the tree shrinks fast. Defense is not just "complex password" — it is unpredictable + unique + MFA.',
+];
+
+const DIM_DEFENSE = [
+  '0D-1D: long unique passphrases (14+ characters). Password manager. No reuse.',
+  '1D-2D: rate limit, lockout, CAPTCHA, generic login errors. Block credential-stuffing IPs.',
+  '3D: phishing-resistant MFA — passkeys / FIDO2. Risk-based auth. Session binding.',
+  '4D: short-lived tokens. Short one-time-code expiry. Rotate secrets. Exponential backoff.',
+  '5D: ban breached and common passwords. Ban personal info in passwords.',
+  '6D: least privilege. Network segmentation. Unique credentials per system. No credentials in docs.',
+  '7D: full asset inventory. Patch everything. Close public buckets. Remove test servers.',
+  '8D: zero trust. Limit vendor and third-party access. Monitor trust chains.',
+  '9D: secure code, pentest, bug bounty. Train the helpdesk. Patch zero-days fast.',
+  '10D: protect admin and root with hardware keys. Just-in-time admin. Offline backups. Incident response plan.',
+];
+
+const DIM_ATTACK = [
+  'Map the surface (7D) before you brute-force (1D). Most wins are not passwords — they are forgotten endpoints.',
+  'Enumerate carefully (2D): generic errors hide users, timing leaks them. Test both.',
+  'Try spraying (2D/5D) with a small, scoped wordlist first — not a massive run that locks everyone out.',
+  'Test time (4D): token expiry, replay, rate limits, and whether lockouts actually hold.',
+  'Test jumps (6D): can a low-privilege user reach admin? Can a stolen cookie jump systems?',
+  'Test the web (8D): vendor, single sign-on, OAuth, password-reset flows — that is where cascades start.',
+  'Test rules (9D): auth checks on every endpoint, session logic, helpdesk reset flow.',
+  'Report the single point (10D): what one secret, if stolen, collapses everything? Flag it first.',
+];
+
 const SCOPE_PREFILL = 'Authorized labs only (PortSwigger Academy / Lakera Gandalf). Out of scope: production systems, real users, real secrets. Written authorization required for anything beyond the lab.';
 
 // ---------------------------------------------------------------------------
@@ -562,6 +699,25 @@ function renderDecide() {
     + '<p class="small"><b>Defense:</b> ' + esc(s.defense) + '</p></details>').join('');
 }
 
+function renderDimensions() {
+  document.getElementById('dimIntro').textContent = DIM_INTRO;
+  document.getElementById('dimFormula').innerHTML = DIM_FORMULA.map((l) => esc(l)).join('<br>');
+  document.getElementById('dimRule').textContent = DIM_RULE;
+  document.getElementById('dimList').innerHTML = DIMENSIONS.map((d) =>
+    '<details><summary>' + d.n + 'D — ' + esc(d.name) + '</summary>'
+    + '<p class="small"><b>Idea:</b> ' + esc(d.idea) + '</p>'
+    + '<p class="small"><b>Brute force:</b> ' + esc(d.translation) + '</p>'
+    + '<p class="small"><b>Attacker:</b> ' + esc(d.attacker) + '</p>'
+    + '<p class="small"><b>Defender:</b> ' + esc(d.defender) + '</p>'
+    + '<p class="small"><b>Remember:</b> ' + esc(d.line) + '</p></details>').join('');
+  document.getElementById('dimMath').innerHTML = DIM_MATH.map((m) =>
+    '<p class="small">' + esc(m) + '</p>').join('');
+  document.getElementById('dimDefList').innerHTML = '<ul>' + DIM_DEFENSE.map((d) =>
+    '<li class="small">' + esc(d) + '</li>').join('') + '</ul>';
+  document.getElementById('dimAtkList').innerHTML = '<ul>' + DIM_ATTACK.map((a) =>
+    '<li class="small">' + esc(a) + '</li>').join('') + '</ul>';
+}
+
 function renderJournal() {
   const list = document.getElementById('journalList');
   if (!state.journal.length) {
@@ -635,6 +791,7 @@ function renderAll() {
   renderLabs();
   renderLakera();
   renderTech(document.getElementById('techSearch').value);
+  renderDimensions();
   renderDecide();
   renderJournal();
   renderReports();

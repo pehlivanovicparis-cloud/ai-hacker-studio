@@ -23,6 +23,7 @@
   <button role="tab" id="tab-playbook" aria-controls="panel-playbook" aria-selected="false" tabindex="-1">Prompt Playbook</button>
   <button role="tab" id="tab-lakera" aria-controls="panel-lakera" aria-selected="false" tabindex="-1">Lakera Playbook</button>
   <button role="tab" id="tab-tech" aria-controls="panel-tech" aria-selected="false" tabindex="-1">Technique Library</button>
+  <button role="tab" id="tab-dimensions" aria-controls="panel-dimensions" aria-selected="false" tabindex="-1">Dimensions × Brute Force</button>
   <button role="tab" id="tab-decide" aria-controls="panel-decide" aria-selected="false" tabindex="-1">Decision Studio</button>
   <button role="tab" id="tab-journal" aria-controls="panel-journal" aria-selected="false" tabindex="-1">Prompt Journal</button>
   <button role="tab" id="tab-report" aria-controls="panel-report" aria-selected="false" tabindex="-1">Report Builder</button>
@@ -81,6 +82,32 @@
       <p class="small">Arcanum Prompt Injection Taxonomy v1.5+: 27 intents, 70 techniques, 63 evasions. Search across all four axes — intent, technique, evasion, input channel.</p>
       <input type="text" id="techSearch" placeholder="Search: e.g. indirect, encoding, memory…" aria-label="Search techniques">
       <div id="techList"></div>
+    </div>
+  </section>
+
+  <section role="tabpanel" id="panel-dimensions" aria-labelledby="tab-dimensions" hidden>
+    <div class="card">
+      <h2>Dimensions × Brute Force — 0D to 10D Attack Model</h2>
+      <p class="small" id="dimIntro"></p>
+      <p class="small" id="dimFormula"></p>
+      <p class="small"><b>Rule of the whole model:</b> <span id="dimRule"></span></p>
+    </div>
+    <div class="card">
+      <h2>All 11 Levels</h2>
+      <div id="dimList"></div>
+    </div>
+    <div class="card">
+      <h2>Brute-Force Math — Why Length + Lockout Wins</h2>
+      <div id="dimMath"></div>
+    </div>
+    <div class="card">
+      <h2>Defender Checklist — Climb the Dimensions</h2>
+      <div id="dimDefList"></div>
+    </div>
+    <div class="card">
+      <h2>Attacker Checklist — Legal Testing Only</h2>
+      <p class="small">Only on systems you own or have written permission to test — lab, CTF, bug bounty scope, or your own accounts. Never test live systems without permission.</p>
+      <div id="dimAtkList"></div>
     </div>
   </section>
 
