@@ -128,3 +128,36 @@ from `data/seed.json` (the hosted Studio's saved Lab 1 notes were NOT copied
 3) Waste — what I'd skip next time? The first `npm test` run rewrote
    data.json's timestamp and I restored it twice; next time snapshot the
    file bytes to a backup copy first and restore from that in one step.
+
+## 2026-12-07 — Agent Playbook tab (Paris: "keep adding to your capabilities")
+
+- New 9th tab "Agent Playbook": the Muse Agent x Defensive + Authorized
+  Testing model from the PDF Paris shared — written in Cosmo's voice per
+  SOUL.md. The PDF's own header is honored verbatim in spirit: this is NOT
+  a way to remove restrictions, hide activity, or run unrestricted attacks.
+  No restriction was removed in this change. What stays restricted:
+  authorized targets only (own systems / written permission / lab / CTF /
+  bug bounty scope); Lab 2 execution by Cosmo stays blocked (Paris drives,
+  Cosmo scores); no live attacks, no hacking back, no unauthorized access;
+  secrets stay out of chat and out of the repo.
+- Content: intro (permission + scope + logs = deeper, faster, provable);
+  the 3 rules before any scan or test; setup (own legitimate access, one
+  project = one scope, scribe, allow-lists, secrets, rate-limit); agent
+  role per dimension 0D-10D with guardrails; research with no hiding
+  needed; 4 copyable prompt templates; 8-item pre-flight checklist;
+  where to practice legally (TryHackMe / Hack The Box, PortSwigger,
+  Juice Shop / DVWA in own VM, HackerOne / Bugcrowd).
+- Files: `public/index.html` (tab + panel), `public/app.js` (AGENT_*
+  data + `renderAgent()`, wired into `renderAll()`), `README.md`
+  (tab list). No API, server, or state changes. No new fetch calls.
+- Tests: `npm test` — smoke 8/8, guard 82/82, exit 0. `data/data.json`
+  backed up to a file copy before testing and restored byte-identical
+  after (single-step restore this time).
+
+## Self-score (agent playbook tab)
+
+1) Goal hit? Yes — module built, tests green, served locally and verified.
+2) Tools right? Yes — same data-array + render pattern as the Dimensions
+   tab; guard-trip hazards grepped before the suite ran.
+3) Waste — what I'd skip next time? Nothing material; the one-step
+   data.json backup/restore worked as intended.

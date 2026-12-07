@@ -27,6 +27,11 @@ without explicit written authorization.
   mapped to a brute-force concept with attacker view, defender view, the
   core keyspace math, a defender checklist, and a legal-testing-only
   attacker checklist. Learn it as a defender first.
+- **Agent Playbook** — using your Muse agent for defense + authorized
+  testing: the 3 rules before any scan, setup (one project = one scope,
+  scribe, allow-lists, secrets, rate limits), agent role per dimension,
+  research with full logging, copyable prompt templates, pre-flight
+  checklist, and where to practice legally.
 - **Decision Studio** — 8 field situations, each with what to read, what
   moves to try, and what defense to recommend.
 - **Prompt Journal** — log prompts with Arcanum classification fields.

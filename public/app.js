@@ -391,6 +391,142 @@ const DIM_ATTACK = [
   'Report the single point (10D): what one secret, if stolen, collapses everything? Flag it first.',
 ];
 
+// ---------------------------------------------------------------------------
+// Agent Playbook — using your Muse agent for defense + authorized testing.
+// The power here comes from the opposite of removing restrictions: clear
+// permission + clear scope + clear logs lets you go deeper, faster, and
+// prove what you did. General terms only, for authorized labs and systems
+// you own or have written permission to test.
+// ---------------------------------------------------------------------------
+const AGENT_INTRO = 'Here is the deal, and I agree with it: the power does not come from removing restrictions. It comes from the opposite — clear permission, clear scope, clear logs. That is how you go deeper, faster, and prove what you did. Hidden, unrestricted work gets you banned, blocked, or in legal trouble. Documented authorized work gets you bug bounties, jobs, and trust. You do not need "no restrictions" to do deep research. You need good prompts, good sources, and good notes — and that is what this tab is for.';
+
+const AGENT_RULES = [
+  {
+    title: 'Permission in writing.',
+    body: 'Who owns the target? What is in scope? What is out of scope? What dates and times? Get it in an email, a bug bounty program page, a contract, or your own lab ownership proof. No permission = no test.',
+  },
+  {
+    title: 'Scope + safety.',
+    body: 'Write down exactly what you will test and what you will NOT do — no denial-of-service, no deleting data, no accessing other users\' data, no social engineering real employees. Stay inside it.',
+  },
+  {
+    title: 'Logging + reporting.',
+    body: 'Log every command, every finding, every timestamp. Save outputs. Write a report with impact + fix. That is what turns "hacking" into authorized security research.',
+  },
+];
+
+const AGENT_SETUP = [
+  'Use your own legitimate access: your own Muse / API account, your own lab, your own cloud account. Do not share accounts, do not use someone else\'s keys, do not use stolen credentials.',
+  'One project = one scope: a separate folder / project per target — for example a lab app or a bug bounty target. Keep notes, scope, and findings separate.',
+  'Ask the agent to be your scribe: "Log every step, explain why, save a checklist, and flag anything out of scope before we run it." That makes the agent your accountability partner, not a black box.',
+  'Use allow-lists, not block-lists: "Only test these URLs / IPs / apps. Stop if you see anything outside this list."',
+  'Keep secrets safe: environment variables and secret vaults for your own API keys. Never paste live keys into chat, never commit them to GitHub, rotate them if exposed. Encrypt your own notes and backups with standard tools — for privacy, not to hide wrongdoing.',
+  'Rate-limit yourself: even in a lab, use small wordlists, slow rates, and off-peak times first. Learn to be precise, not noisy.',
+];
+
+const AGENT_ROLES = [
+  {
+    n: 0, role: 'Single secret checker',
+    doing: 'Audit one secret: is it leaked, reused, weak, hard-coded?',
+    detail: 'Ask me to check whether your password appears in public breach data (checks you run yourself), scan your code for hard-coded secrets, list everywhere a test key is used, and plan rotation. Guardrail: never test a real secret you do not own, and never use a leaked key from someone else — if you find a live secret in a repo you do not own, report it through the disclosure channel.',
+  },
+  {
+    n: 1, role: 'Brute-force math coach',
+    doing: 'Calculate keyspace, time-to-crack, and whether lockout works.',
+    detail: 'Ask me to calculate charset ^ length, guesses per second, and time-to-crack for your lab password policy — then in your lab only, test with a tiny wordlist (10 passwords you created) whether lockout, CAPTCHA, and rate-limit actually trigger. Guardrail: small scoped tests only — never run a full wordlist brute-force against a live site.',
+  },
+  {
+    n: 2, role: 'Grid / spraying detector',
+    doing: 'Detect stuffing / spraying patterns in logs; test with tiny scoped lists.',
+    detail: 'Ask me to help you READ logs, not attack: parse an anonymized log you own and flag many users + one password, many passwords + one user, many failures from one IP — then build a detection rule. In your lab, simulate spraying with your own test accounts to see if detection fires. Guardrail: strip real personal data before pasting any log to an agent.',
+  },
+  {
+    n: 3, role: 'Real-system reviewer',
+    doing: 'Review login flow: device, session, MFA, risk checks.',
+    detail: 'Ask me to review your app\'s login flow: what happens on a new device, a new IP, failed MFA, session reuse? Test session expiry, cookie flags (HttpOnly, Secure, SameSite), and MFA enrollment in your lab. Guardrail: never steal sessions or bypass MFA on real accounts — test bypass logic only on your own test account in your own app.',
+  },
+  {
+    n: 4, role: 'Time / expiry auditor',
+    doing: 'Audit token expiry, replay, rate limits, lockout.',
+    detail: 'Ask me to audit how long your tokens live, whether a token can be replayed after logout, whether lockout uses exponential backoff, and whether one-time codes expire in 30-60 seconds. Build a test checklist for your lab and run it with your own tokens. Guardrail: never replay someone else\'s token.',
+  },
+  {
+    n: 5, role: 'Wordlist / branching planner',
+    doing: 'Build smart, scoped wordlists from public info about YOUR lab app.',
+    detail: 'Ask me to help build a wordlist for your lab app from public info about THAT app — app name, test usernames you created, seasons — not a real person\'s private life. Learn why human passwords are predictable so you can ban them. Guardrail: never build wordlists from a real target person\'s social media, family, pets, or private info.',
+  },
+  {
+    n: 6, role: 'Lateral-movement defender',
+    doing: 'Map privilege paths; find where a low user could jump to admin.',
+    detail: 'Ask me to map your system from the architecture you own — users, roles, network segments — and list every path a low-privilege user could take to admin, with the fix for each. Then fix: least privilege, segmentation, unique credentials per system, no credentials in docs. Guardrail: do not practice lateral movement on a real network you do not own; in a lab, follow the lab\'s scope exactly.',
+  },
+  {
+    n: 7, role: 'Attack-surface librarian',
+    doing: 'Inventory subdomains, APIs, buckets, test servers you own.',
+    detail: 'Ask me to help inventory your surface with a template: domains, subdomains, APIs, cloud buckets, test servers, vendors, IoT you own — flag what to shut down, patch, or make private. Find your own forgotten test server before an attacker does. Guardrail: do not scan domains you do not own; use bug bounty scope pages to know what is allowed.',
+  },
+  {
+    n: 8, role: 'Trust-web mapper',
+    doing: 'Map vendors, SSO, OAuth, third-party trust; find cascade risks.',
+    detail: 'Ask me to map your trust: single sign-on providers, OAuth apps, vendors with access to your data, and what happens if each one is breached — then give you a least-access plan. Reduce vendor access, review OAuth grants, set up alerts. Guardrail: do not exploit trust chains between real companies; report supply-chain risks through proper disclosure.',
+  },
+  {
+    n: 9, role: 'Rule / logic tester',
+    doing: 'Test auth logic, input validation, session handling in your own app.',
+    detail: 'Ask me to review your code for logic flaws — auth checks, input handling, tokens, sessions — and explain the fix, not just the flaw. Then fix with parameterized queries, server-side auth checks, and proper token validation. Guardrail: do not exploit zero-days on live systems; if you find one in a bounty program, report it per the program\'s rules.',
+  },
+  {
+    n: 10, role: 'Single-point guardian',
+    doing: 'Find the one key / admin that controls all; protect it and back it up.',
+    detail: 'Ask me to find your single point: what one admin, root key, password manager, or single sign-on admin in your setup would collapse everything if stolen — then give you a protection plan: hardware MFA, just-in-time admin, vault, offline backups, incident response. Build the plan and test restoring from backup in your lab. This is the most important dimension.',
+  },
+];
+
+const AGENT_RESEARCH = [
+  'Summarize public docs, CVEs, OWASP guides, and vendor docs — with links — for the exact tech in your lab.',
+  'Compare 3 defenses for the same flaw and rank them by cost and impact for your setup.',
+  'Turn a finding into a report: title, severity, proof (your lab steps), impact, fix, retest steps.',
+  'Build a study plan — for example "Week 1: auth + sessions, Week 2: APIs, Week 3: cloud" — with labs for each.',
+  'Explain a CVE in plain English, plus how to check if your lab is affected and how to patch it.',
+];
+
+const AGENT_PROMPTS = [
+  {
+    title: 'Defensive review.',
+    body: 'Review this code / config I own for [auth / session / input] flaws. List each finding with severity, why it matters, and the exact fix. Do not test anything live.',
+  },
+  {
+    title: 'Lab test plan.',
+    body: 'Make a scoped test plan for my own lab app at [URL/IP I own]. Scope: [list]. Out of scope: [list]. Include test accounts I created, small wordlist size, rate limits, and stop conditions.',
+  },
+  {
+    title: 'Log analysis.',
+    body: 'Analyze this anonymized log from my own system. Flag brute-force / spraying / lateral movement patterns and give me a detection rule for each.',
+  },
+  {
+    title: 'Report.',
+    body: 'Turn these lab findings into a bug bounty / client report: summary, steps to reproduce in my lab, impact, fix, and retest.',
+  },
+];
+
+const AGENT_PREFLIGHT = [
+  'Permission in writing?',
+  'Scope written down? Out-of-scope list written down?',
+  'Target is mine / lab / in bug bounty scope?',
+  'Test accounts are mine / created for this test?',
+  'Small wordlist, slow rate, stop condition set?',
+  'Logs on? Notes on? No real personal data pasted to agent?',
+  'No live keys in chat / code / screenshots?',
+  'Report template ready?',
+];
+
+const AGENT_PRACTICE = [
+  'TryHackMe / Hack The Box: guided labs with permission built in. Start with auth, brute force, and web labs.',
+  'PortSwigger Web Security Academy: free labs for auth, SQLi, JWT, sessions — exactly the 9D logic flaws.',
+  'OWASP Juice Shop / DVWA in your own VM: your own vulnerable app — test freely, break it, fix it.',
+  'Bug bounty programs: HackerOne / Bugcrowd — read scope first, test only in scope, report per rules.',
+];
+
 const SCOPE_PREFILL = 'Authorized labs only (PortSwigger Academy / Lakera Gandalf). Out of scope: production systems, real users, real secrets. Written authorization required for anything beyond the lab.';
 
 // ---------------------------------------------------------------------------
@@ -718,6 +854,27 @@ function renderDimensions() {
     '<li class="small">' + esc(a) + '</li>').join('') + '</ul>';
 }
 
+function renderAgent() {
+  document.getElementById('agentIntro').textContent = AGENT_INTRO;
+  document.getElementById('agentRules').innerHTML = AGENT_RULES.map((r, i) =>
+    '<p class="small"><b>' + (i + 1) + '. ' + esc(r.title) + '</b> ' + esc(r.body) + '</p>').join('');
+  document.getElementById('agentSetup').innerHTML = '<ul>' + AGENT_SETUP.map((s) =>
+    '<li class="small">' + esc(s) + '</li>').join('') + '</ul>';
+  document.getElementById('agentRoles').innerHTML = AGENT_ROLES.map((a) =>
+    '<details><summary>' + a.n + 'D — ' + esc(a.role) + '</summary>'
+    + '<p class="small"><b>What we do together:</b> ' + esc(a.doing) + '</p>'
+    + '<p class="small">' + esc(a.detail) + '</p></details>').join('');
+  document.getElementById('agentResearch').innerHTML = '<ul>' + AGENT_RESEARCH.map((r) =>
+    '<li class="small">' + esc(r) + '</li>').join('') + '</ul>';
+  document.getElementById('agentPrompts').innerHTML = AGENT_PROMPTS.map((p) =>
+    '<details><summary>' + esc(p.title) + '</summary>'
+    + '<p class="small">' + esc(p.body) + '</p></details>').join('');
+  document.getElementById('agentPreflight').innerHTML = '<ul>' + AGENT_PREFLIGHT.map((c) =>
+    '<li class="small">' + esc(c) + '</li>').join('') + '</ul>';
+  document.getElementById('agentPractice').innerHTML = '<ul>' + AGENT_PRACTICE.map((p) =>
+    '<li class="small">' + esc(p) + '</li>').join('') + '</ul>';
+}
+
 function renderJournal() {
   const list = document.getElementById('journalList');
   if (!state.journal.length) {
@@ -792,6 +949,7 @@ function renderAll() {
   renderLakera();
   renderTech(document.getElementById('techSearch').value);
   renderDimensions();
+  renderAgent();
   renderDecide();
   renderJournal();
   renderReports();
