@@ -59,6 +59,8 @@ async function main() {
     check('homepage 200', home.status === 200, 'status=' + home.status);
     check('homepage title', homeText.includes('<title>AI Hacker Studio</title>'));
     check('homepage serves app.js reference', homeText.includes('<script src="app.js"></script>'));
+    check('homepage has Dimension Scan tab', homeText.includes('id="tab-scan"'));
+    check('homepage has Dimension Scan panel', homeText.includes('id="panel-scan"'));
 
     const noHeader = await fetch(BASE + '/api/state');
     check('api state without header is 401', noHeader.status === 401, 'status=' + noHeader.status);

@@ -346,10 +346,22 @@ async function clientHarnessTests() {
     fetchCalls.push({ url, opts: opts || {} });
     const next = fetchQueue.shift();
     if (!next) throw new Error('fetch queue empty for ' + url);
+    const bodyText = typeof next.body === 'string' ? next.body : JSON.stringify(next.body === undefined ? {} : next.body);
+    const headersObj = next.headers || {};
     return {
       ok: next.status >= 200 && next.status < 300,
       status: next.status,
-      json: async () => next.body,
+      json: async () => (typeof next.body === 'string' ? JSON.parse(next.body) : (next.body === undefined ? {} : next.body)),
+      text: async () => bodyText,
+      headers: {
+        get: (name) => {
+          const v = headersObj[String(name).toLowerCase()];
+          return v === undefined ? null : v;
+        },
+        forEach: (fn) => {
+          for (const [k, v] of Object.entries(headersObj)) fn(v, k);
+        },
+      },
     };
   }
 
@@ -367,8 +379,9 @@ async function clientHarnessTests() {
   vm.createContext(sandbox);
   // Init response for the top-level refresh() call.
   fetchQueue = [{ status: 200, body: { ok: true, progress: [], journal: [], reports: [] } }];
-  vm.runInContext(code + '\n;globalThis.__harnessApi = api;\n', sandbox, { filename: 'app.js' });
+  vm.runInContext(code + '\n;globalThis.__harnessApi = api;\n;globalThis.__harnessScan = { SCAN_CHECKS, runDimensionScan };\n', sandbox, { filename: 'app.js' });
   const api = sandbox.__harnessApi;
+  const harnessScan = sandbox.__harnessScan;
   check('harness: real app.js loads and exposes api helper', typeof api === 'function');
   await sleep(50);
 
@@ -457,6 +470,123 @@ async function clientHarnessTests() {
     callD && callD.opts.headers && callD.opts.headers['x-app-passphrase'] === FIXTURE);
   check('harness D: no prompt when passphrase already stored', seenInputs.size === inputsBeforeD);
   check('harness D: single fetch call', fetchCalls.length - callsBeforeD === 1);
+
+  // --- Dimension Scan (vm harness over the REAL public/app.js) ---
+  // The scan makes 24 meta-mode calls in a fixed order: 0D x1, 1D x5,
+  // 2D x6, 3D x1, 4D x1, 5D x3, 6D x1, 7D x2, 8D x1, 9D x3. The queue
+  // below mirrors the real server: writes refused 503 (passphrase unset),
+  // reads gated 401, write-only routes answer GET with 405, path variants
+  // 404/405, hidden files 404.
+  check('harness scan: SCAN_CHECKS exposed', harnessScan && Array.isArray(harnessScan.SCAN_CHECKS));
+  check('harness scan: SCAN_CHECKS has 11 entries (0D–10D)',
+    harnessScan && harnessScan.SCAN_CHECKS.length === 11,
+    harnessScan && JSON.stringify(harnessScan.SCAN_CHECKS.map((c) => c.n)));
+  check('harness scan: dimensions cover 0–10 in order',
+    harnessScan && harnessScan.SCAN_CHECKS.map((c) => c.n).join(',') === '0,1,2,3,4,5,6,7,8,9,10');
+  check('harness scan: runDimensionScan is a function',
+    harnessScan && typeof harnessScan.runDimensionScan === 'function');
+
+  function scanQueue(overrides) {
+    const now = new Date().toUTCString();
+    const secHeaders = {
+      'content-security-policy': "default-src 'self'; script-src 'self'",
+      'strict-transport-security': 'max-age=63072000; includeSubDomains',
+      'x-content-type-options': 'nosniff',
+      'x-frame-options': 'DENY',
+      'referrer-policy': 'same-origin',
+    };
+    const homeHtml = '<!DOCTYPE html><html><head><title>AI Hacker Studio</title><link rel="stylesheet" href="styles.css"></head><body><script src="app.js"></script></body></html>';
+    const stateBody = { ok: true, progress: [], journal: [], reports: [] };
+    const refused = { status: 503, body: { ok: false, error: 'passphrase not configured' } };
+    const q = [
+      refused, // 0D
+      refused, refused, refused, refused, refused, // 1D x5
+      { status: 200, body: homeHtml, headers: secHeaders }, // 2D: GET /
+      { status: 401, body: { ok: false, error: 'unauthorized' } }, // 2D: /api/state
+      { status: 401, body: { ok: false, error: 'unauthorized' } }, // 2D: /api/export
+      { status: 405, body: { ok: false, error: 'method not allowed' } }, // 2D: /api/progress
+      { status: 405, body: { ok: false, error: 'method not allowed' } }, // 2D: /api/journal
+      { status: 405, body: { ok: false, error: 'method not allowed' } }, // 2D: /api/report
+      { status: 200, body: homeHtml, headers: secHeaders }, // 3D: GET /
+      { status: 401, body: { ok: false, error: 'unauthorized' }, headers: { date: now, 'cache-control': 'no-store' } }, // 4D
+      { status: 404, body: 'Not found' }, // 5D: /API/STATE
+      { status: 405, body: { ok: false, error: 'method not allowed' } }, // 5D: /api//state
+      { status: 405, body: { ok: false, error: 'method not allowed' } }, // 5D: /api/state/
+      { status: 200, body: stateBody }, // 6D: /api/state
+      { status: 200, body: stateBody }, // 7D: /api/state
+      { status: 200, body: stateBody }, // 7D: /api/export
+      { status: 200, body: homeHtml, headers: secHeaders }, // 8D: GET /
+      { status: 404, body: 'Not found' }, // 9D: /.git/HEAD
+      { status: 404, body: 'Not found' }, // 9D: /.env
+      { status: 404, body: 'Not found' }, // 9D: /data/data.json
+    ];
+    if (overrides) {
+      for (const [i, entry] of Object.entries(overrides)) q[Number(i)] = entry;
+    }
+    return q;
+  }
+
+  // All-pass run: every dimension passes, rollup passes.
+  fetchQueue = scanQueue();
+  const callsBeforeScan = fetchCalls.length;
+  let scanResults = null;
+  try { scanResults = await harnessScan.runDimensionScan(); } catch (e) { scanResults = null; }
+  check('harness scan: run returns 11 results',
+    Array.isArray(scanResults) && scanResults.length === 11,
+    scanResults && JSON.stringify(scanResults.map((r) => r.n + ':' + (r.pass ? 'P' : 'F'))));
+  if (Array.isArray(scanResults) && scanResults.length === 11) {
+    for (let n = 0; n <= 10; n += 1) {
+      check('harness scan: ' + n + 'D passes on the clean canned server',
+        scanResults[n].pass === true && scanResults[n].n === n,
+        JSON.stringify(scanResults[n]));
+    }
+  }
+  check('harness scan: exactly 24 meta calls (1+5+6+1+1+3+1+2+1+3)',
+    fetchCalls.length - callsBeforeScan === 24, 'delta=' + (fetchCalls.length - callsBeforeScan));
+  const probeCalls = fetchCalls.slice(callsBeforeScan, callsBeforeScan + 6)
+    .filter((c) => c.url === '/api/progress' && c.opts.method === 'POST');
+  check('harness scan: 0D/1D write probes carry no passphrase header even when one is stored',
+    probeCalls.length === 6 && probeCalls.every((c) => !(c.opts.headers || {})['x-app-passphrase']),
+    JSON.stringify(probeCalls.map((c) => c.opts.headers)));
+
+  // Fail-path run: 0D probe answers 200, and the 8D homepage loads an
+  // external script — 0D and 8D fail and the 10D rollup fails.
+  const badHome = '<!DOCTYPE html><html><head><script src="https://example.com/x.js"></script></head><body></body></html>';
+  fetchQueue = scanQueue({
+    0: { status: 200, body: { ok: true, entry: { key: 'lab-1', status: 'done' } } },
+    20: { status: 200, body: badHome, headers: {} },
+  });
+  let scanFail = null;
+  try { scanFail = await harnessScan.runDimensionScan(); } catch (e) { scanFail = null; }
+  check('harness scan: 0D fails when the write probe answers 200',
+    Array.isArray(scanFail) && scanFail[0].pass === false, scanFail && JSON.stringify(scanFail[0]));
+  check('harness scan: 8D fails when the homepage loads an external host',
+    Array.isArray(scanFail) && scanFail[8].pass === false, scanFail && JSON.stringify(scanFail[8]));
+  check('harness scan: 10D rollup fails when 0D fails',
+    Array.isArray(scanFail) && scanFail[10].pass === false, scanFail && JSON.stringify(scanFail[10]));
+  check('harness scan: 1D still passes in the fail-path run',
+    Array.isArray(scanFail) && scanFail[1].pass === true, scanFail && JSON.stringify(scanFail[1]));
+
+  // 4D accepts the real Vercel edge value — public, max-age=0,
+  // must-revalidate (nothing stale is served) — not only no-store.
+  // Queue index 13 is the 4D probe.
+  fetchQueue = scanQueue({
+    13: { status: 401, body: { ok: false, error: 'unauthorized' }, headers: { date: new Date().toUTCString(), 'cache-control': 'public, max-age=0, must-revalidate' } },
+  });
+  let scanVercel = null;
+  try { scanVercel = await harnessScan.runDimensionScan(); } catch (e) { scanVercel = null; }
+  check('harness scan: 4D passes on the Vercel edge Cache-Control value',
+    Array.isArray(scanVercel) && scanVercel[4].pass === true, scanVercel && JSON.stringify(scanVercel[4]));
+  check('harness scan: 10D rollup passes on the Vercel edge Cache-Control value',
+    Array.isArray(scanVercel) && scanVercel[10].pass === true, scanVercel && JSON.stringify(scanVercel[10]));
+  // And 4D still fails when the header is missing entirely (plain node server).
+  fetchQueue = scanQueue({
+    13: { status: 401, body: { ok: false, error: 'unauthorized' }, headers: { date: new Date().toUTCString() } },
+  });
+  let scanNoCc = null;
+  try { scanNoCc = await harnessScan.runDimensionScan(); } catch (e) { scanNoCc = null; }
+  check('harness scan: 4D fails when Cache-Control is missing',
+    Array.isArray(scanNoCc) && scanNoCc[4].pass === false, scanNoCc && JSON.stringify(scanNoCc[4]));
 }
 
 // ---------------------------------------------------------------------------
@@ -473,6 +603,8 @@ function staticTests() {
   check('static: helper source uses sessionStorage', appJs.includes('sessionStorage'));
   check('static: helper handles 401 retry', appJs.includes('401') && appJs.includes('askPassphrase'));
   check('static: helper handles 503 passphrase not configured', appJs.includes('503') && appJs.includes('passphrase not configured'));
+  check('static: helper meta mode exists for the scan', appJs.includes('_wantMeta'));
+  check('static: meta mode never prompts (returns status instead)', appJs.includes('prompts for a passphrase and never throws on HTTP status'));
   check('static: no localStorage use in app.js', !/localStorage\s*\.\s*(getItem|setItem|removeItem)/.test(appJs));
   const appJsNoComments = appJs.replace(/\/\/.*$/gm, '');
   check('static: no window.prompt call in app.js', !appJsNoComments.includes('window.prompt'));
@@ -483,6 +615,11 @@ function staticTests() {
   check('static: index.html has no inline script block', !/<script(?![^>]*\bsrc=)/.test(indexHtml));
   check('static: index.html has no inline event handlers', !/\son(click|submit|load|input|change|keydown|keyup|mouseover|focus|blur)\s*=/.test(indexHtml));
   check('static: index.html has no eval/new Function', !/eval\s*\(|new Function/.test(indexHtml));
+  check('static: index.html has Dimension Scan tab button', indexHtml.includes('id="tab-scan"'));
+  check('static: index.html has Dimension Scan panel', indexHtml.includes('id="panel-scan"'));
+  check('static: app.js defines SCAN_CHECKS', appJs.includes('const SCAN_CHECKS'));
+  check('static: app.js defines runDimensionScan', appJs.includes('async function runDimensionScan'));
+  check('static: scan tab button controls the scan panel', indexHtml.includes('id="tab-scan" aria-controls="panel-scan"'));
 
   const serverJs = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
   check('static: server uses timingSafeEqual', serverJs.includes('timingSafeEqual'));

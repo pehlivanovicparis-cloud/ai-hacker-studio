@@ -36,6 +36,13 @@ without explicit written authorization.
   flag brute force, password spraying, and lateral movement, with a
   detection rule for each hit. Runs entirely in the browser; nothing you
   paste is sent anywhere.
+- **Dimension Scan** — 11 read-only checks against this app itself, one per
+  dimension (0D–10D), run in the browser through the same API helper:
+  unauthenticated write probes that must be refused, route surface,
+  security headers, clock skew and cache headers, path-variant bypass,
+  state-key isolation, secret-like key sweep, external hosts in served
+  HTML, and hidden files. 10D is the rollup verdict. The live five-app
+  scan is run separately by Cosmo.
 - **Decision Studio** — 8 field situations, each with what to read, what
   moves to try, and what defense to recommend.
 - **Prompt Journal** — log prompts with Arcanum classification fields.

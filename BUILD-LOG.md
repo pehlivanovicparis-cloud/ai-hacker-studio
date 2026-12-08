@@ -244,3 +244,72 @@ from `data/seed.json` (the hosted Studio's saved Lab 1 notes were NOT copied
 3) Waste — what I'd skip next time? Nothing material; the one early
    edit miss (stale CSP comment text) was caught by reading the file
    instead of guessing the anchor.
+
+## 2026-12-08 — Dimension Scan tab (Paris tapped "Run the 11-dimension studio scan")
+
+- New **Dimension Scan** tab (`tab-scan` / `panel-scan`, after Log Analyzer)
+  that runs 11 read-only checks against this app itself, one per dimension
+  0D–10D, in the browser. Local build only — nothing pushed to GitHub.
+- `api()` gained a meta mode (6th param `_wantMeta`): returns
+  `{ data, status, headers, text }`, never prompts for a passphrase and
+  never throws on HTTP status. The single `fetch(` call site is unchanged
+  (still exactly 1 in app.js) and default-mode behavior is untouched.
+- Checks: 0D unauthenticated write probe must be refused (503/401/429);
+  1D burst of 5 writes, same bar; 2D route-surface inventory
+  (/, /api/state, /api/export, /api/progress, /api/journal, /api/report);
+  3D five security headers on GET /; 4D Date skew (flag > 5 min) plus
+  Cache-Control no-store on /api/state; 5D path variants (/API/STATE,
+  /api//state, /api/state/) must not return data; 6D state holds only
+  this app's own keys; 7D no secret-like keys in state/export; 8D no
+  external hosts in served HTML (src/href only — a `https://…` placeholder
+  in a form field is not a load); 9D hidden files (/.git/HEAD, /.env,
+  /data/data.json) must 404; 10D rollup, PASS only if 0D–9D all pass.
+- Safety: 0D/1D probes pass `_passphrase ''` so a stored passphrase is
+  never attached — verified by a guard check that the probes carry no
+  `x-app-passphrase` header even when one is stored. Probes send an empty
+  object, so nothing valid could be written even if the gate were open.
+  No other check writes anything. General terms only, no exploit payload
+  strings.
+- Tests: 29 new guard checks (static tab/panel/SCAN_CHECKS/runner/meta
+  mode; harness scan all-pass run 11/11 + 24-call count + no-passphrase
+  header; fail-path run 0D + 8D fail, 10D rollup fails, 1D still passes)
+  and 2 new smoke checks (tab + panel in served homepage).
+  `npm test` — smoke 10/10, guard 118/118 (was 89), exit 0.
+  `data/data.json` backed up to a file copy before testing and restored
+  byte-identical after (SHA a44383e5…30c06d0). No leftover test symlink.
+- Local serve verification (port 3333, no passphrase): homepage 200,
+  tab-scan + panel-scan present, served app.js contains runDimensionScan.
+  Real-server endpoint statuses match the canned suite exactly (write
+  routes 405 on GET, variants 404/405, hidden files 404, unauthenticated
+  write probe 503). Live end-to-end run of the real runner against the
+  local server: 10/11 pass — 4D FAILS (Cache-Control missing on
+  /api/state; the server sets no Cache-Control anywhere), so 10D FAILS
+  listing 4D. That is a real server gap, not a scan bug: adding
+  `Cache-Control: no-store` to API responses is a separate server change,
+  not made here.
+- NOT changed: server.js, lib/store.js, api/index.js, vercel.json,
+  data/data.json content, and no GitHub push (local only, per brief).
+
+## Self-score (dimension scan tab)
+
+1) Goal hit? Yes — tab built, 11 checks run live against the local server, suite green.
+2) Tools right? Yes — vm harness over the real app.js plus a live-server run of the real runner; the canned suite and the live run agree.
+3) Waste — what I'd skip next time? One fixable miss: the first 8D regex matched any "http" text including a form placeholder, so it false-positived on the real page; scoping it to src/href attributes was the right check from the start.
+
+## 2026-12-08 — 4D check correction (main-agent verification of the scan tab)
+
+- Main-agent verification of the tab build caught a real mismatch: the 4D
+  check demanded exactly `no-store`, but the live Vercel edge sends
+  `public, max-age=0, must-revalidate` on /api/state — the same value the
+  live five-app scan had already judged PASS (nothing stale is served).
+  The tab would have failed 4D live, contradicting the live-scan verdict.
+- Fix: 4D now accepts `no-store` OR `max-age=0` with `must-revalidate`.
+  Missing header still fails (plain node server sends none).
+- Guard tests +3: 4D passes on the Vercel edge value (10D rollup passes),
+  4D fails when the header is missing. `npm test` — smoke 10/10, guard
+  121/121, exit 0. `data/data.json` restored byte-identical (SHA
+  a44383e5…30c06d0). Exactly one `fetch(` call site still.
+- Self-score: 1) Goal hit? Yes — tab now agrees with the live scan.
+  2) Tools right? Yes — re-read the live scan's actual header value
+  before judging the check. 3) Waste: the first verification run rewrote
+  data/data.json again (test timestamp); restore-after-test is now routine.

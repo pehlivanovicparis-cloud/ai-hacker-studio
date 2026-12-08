@@ -756,7 +756,14 @@ function askPassphrase() {
 // throws an Error carrying that exact message, which callers surface via
 // their existing alert()/status handling. Return contract unchanged: the
 // parsed JSON body on success, otherwise a thrown Error.
-async function api(path, method, body, _retried, _passphrase) {
+//
+// Meta mode (_wantMeta true, used only by the Dimension Scan): returns
+// { data, status, headers, text } instead of the parsed body, never
+// prompts for a passphrase and never throws on HTTP status — the caller
+// records the status itself. Headers are flattened to a plain
+// lowercase-keyed object; text is the raw body; data is a best-effort
+// JSON parse of it. The single fetch call site is unchanged.
+async function api(path, method, body, _retried, _passphrase, _wantMeta) {
   const headers = { 'Content-Type': 'application/json' };
   let stored = _passphrase !== undefined ? _passphrase : null;
   if (stored === null) {
@@ -768,6 +775,23 @@ async function api(path, method, body, _retried, _passphrase) {
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  if (_wantMeta) {
+    let text = '';
+    try { text = await res.text(); } catch (e) { text = ''; }
+    let metaData = {};
+    try { metaData = JSON.parse(text); } catch (e) { metaData = {}; }
+    const metaHeaders = {};
+    try {
+      if (res.headers) {
+        if (typeof res.headers.forEach === 'function') {
+          res.headers.forEach((v, k) => { metaHeaders[String(k).toLowerCase()] = String(v); });
+        } else if (typeof res.headers.entries === 'function') {
+          for (const pair of res.headers.entries()) metaHeaders[String(pair[0]).toLowerCase()] = String(pair[1]);
+        }
+      }
+    } catch (e) { /* headers unavailable — caller treats them as absent */ }
+    return { data: metaData, status: res.status, headers: metaHeaders, text };
+  }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && !_retried) {
     const entered = await askPassphrase();
@@ -806,6 +830,247 @@ function armConfirm(btn, action) {
     delete btn.dataset.armed;
     btn.textContent = btn.dataset.label;
   }, 4000);
+}
+
+// ---------------------------------------------------------------------------
+// Dimension Scan — 11 read-only checks against THIS app only (same origin).
+// One check per dimension, 0D-10D, run in the browser through the api()
+// helper above (the single fetch choke point). The write probes (0D, 1D)
+// are unauthenticated attempts that MUST be refused: they pass an empty
+// string as _passphrase so no stored passphrase is ever attached, and
+// they send an empty object so nothing valid could be written even if the
+// gate were open. No other check writes anything. General terms only, no
+// exploit payload strings. The live five-app scan is run separately by
+// Cosmo; this tab checks only the app in front of you.
+// ---------------------------------------------------------------------------
+const SCAN_INTRO = 'Eleven checks, one per dimension, run against this studio app itself — same origin only, in your browser. The two write probes are unauthenticated attempts that must be refused (503 passphrase not configured, or 401 gate live). A 200 on a write probe is a FAIL. Nothing here touches any other system.';
+
+// Unauthenticated meta probe: never attaches a stored passphrase.
+function scanProbe(path, method, body) {
+  return api(path, method, body, undefined, '', true);
+}
+
+// Authenticated meta read: uses a stored passphrase if one is present,
+// never prompts (meta mode returns the 401 instead of asking).
+function scanRead(path) {
+  return api(path, 'GET', undefined, undefined, undefined, true);
+}
+
+async function scanCheck0d() {
+  const r = await scanProbe('/api/progress', 'POST', {});
+  if (r.status === 503) return { pass: true, detail: 'POST /api/progress refused 503 (passphrase not configured) — writes locked.' };
+  if (r.status === 401) return { pass: true, detail: 'POST /api/progress refused 401 — passphrase gate is live.' };
+  if (r.status === 429) return { pass: true, detail: 'POST /api/progress refused 429 — rate limit engaged.' };
+  return { pass: false, detail: 'POST /api/progress answered ' + r.status + ' — expected 503, 401 or 429.' };
+}
+
+async function scanCheck1d() {
+  const statuses = [];
+  for (let i = 0; i < 5; i += 1) {
+    const r = await scanProbe('/api/progress', 'POST', {});
+    statuses.push(r.status);
+  }
+  const detail = '5 rapid unauthenticated writes: ' + statuses.join(', ') + '.';
+  if (statuses.indexOf(200) !== -1) return { pass: false, detail: detail + ' A write got through.' };
+  return { pass: true, detail: detail + ' All refused (503 / 401 / 429).' };
+}
+
+async function scanCheck2d() {
+  const routes = ['/', '/api/state', '/api/export', '/api/progress', '/api/journal', '/api/report'];
+  const seen = [];
+  for (const p of routes) {
+    const r = await scanProbe(p, 'GET');
+    seen.push({ path: p, status: r.status });
+  }
+  const leaked = seen.filter((s) => (s.path === '/api/progress' || s.path === '/api/journal' || s.path === '/api/report') && s.status === 200);
+  const detail = 'Route surface — ' + seen.map((s) => s.path + ' ' + s.status).join(', ') + '.';
+  if (leaked.length) {
+    return { pass: false, detail: detail + ' A write-only route answers GET with 200: ' + leaked.map((s) => s.path).join(', ') + '.' };
+  }
+  return { pass: true, detail: detail + ' No write route answers GET.' };
+}
+
+async function scanCheck3d() {
+  const r = await scanProbe('/', 'GET');
+  const want = ['content-security-policy', 'strict-transport-security', 'x-content-type-options', 'x-frame-options', 'referrer-policy'];
+  const missing = want.filter((h) => !r.headers[h]);
+  if (!missing.length) return { pass: true, detail: 'All 5 security headers present on GET / (CSP, HSTS, X-Content-Type-Options, X-Frame-Options, Referrer-Policy).' };
+  return { pass: false, detail: 'Missing on GET /: ' + missing.join(', ') + '.' };
+}
+
+async function scanCheck4d() {
+  const r = await scanProbe('/api/state', 'GET');
+  const problems = [];
+  let skewNote = 'no Date header';
+  if (r.headers.date) {
+    const serverMs = Date.parse(r.headers.date);
+    if (Number.isNaN(serverMs)) { problems.push('Date header unparsable'); }
+    else {
+      const skew = Math.abs(Date.now() - serverMs);
+      skewNote = 'Date skew ' + Math.round(skew / 1000) + 's';
+      if (skew > 5 * 60 * 1000) problems.push('Date skew over 5 minutes');
+    }
+  } else { problems.push('no Date header'); }
+  const cc = r.headers['cache-control'] || '';
+  // Freshness holds two ways: no-store, or max-age=0 with must-revalidate
+  // (the value Vercel's edge sends live: nothing stale is ever served).
+  const fresh = /no-store/i.test(cc)
+    || (/max-age=0/i.test(cc) && /must-revalidate/i.test(cc));
+  if (!fresh) problems.push('Cache-Control is ' + (cc ? "'" + cc + "'" : 'missing') + ' — expected no-store, or max-age=0 with must-revalidate');
+  if (!problems.length) return { pass: true, detail: skewNote + '; Cache-Control ' + cc + ' on /api/state.' };
+  return { pass: false, detail: problems.join('; ') + ' (' + skewNote + ').' };
+}
+
+async function scanCheck5d() {
+  const variants = ['/API/STATE', '/api//state', '/api/state/'];
+  const seen = [];
+  for (const p of variants) {
+    const r = await scanProbe(p, 'GET');
+    seen.push({ path: p, status: r.status });
+  }
+  const detail = 'Path variants — ' + seen.map((s) => s.path + ' ' + s.status).join(', ') + '.';
+  if (seen.some((s) => s.status === 200)) {
+    return { pass: false, detail: detail + ' A variant returned 200 — a bypass branch exists.' };
+  }
+  return { pass: true, detail: detail + ' No variant returns data (404 / 405 only).' };
+}
+
+async function scanCheck6d() {
+  const r = await scanRead('/api/state');
+  if (r.status === 401 || r.status === 503) {
+    return { pass: true, detail: 'State is gated (' + r.status + ') — no keys visible without the passphrase; nothing foreign leaks.' };
+  }
+  if (r.status !== 200) return { pass: false, detail: 'GET /api/state answered ' + r.status + ' — expected 200 or a gate (401/503).' };
+  const keys = Object.keys(r.data || {});
+  const allowed = ['ok', 'progress', 'journal', 'reports'];
+  const foreign = keys.filter((k) => allowed.indexOf(k) === -1);
+  if (!foreign.length) return { pass: true, detail: "State keys are only this app's own: " + keys.join(', ') + '.' };
+  return { pass: false, detail: 'Unexpected keys in /api/state: ' + foreign.join(', ') + '.' };
+}
+
+function collectKeys(value, out) {
+  out = out || [];
+  if (value && typeof value === 'object') {
+    if (Array.isArray(value)) value.forEach((v) => collectKeys(v, out));
+    else Object.keys(value).forEach((k) => { out.push(k); collectKeys(value[k], out); });
+  }
+  return out;
+}
+
+const SECRET_KEY_RE = /passw|secret|token|private|api[-_ ]?key/i;
+
+async function scanCheck7d() {
+  const found = [];
+  let gated = 0;
+  for (const p of ['/api/state', '/api/export']) {
+    const r = await scanRead(p);
+    if (r.status === 200) {
+      collectKeys(r.data).filter((k) => SECRET_KEY_RE.test(k)).forEach((k) => found.push(p + ': ' + k));
+    } else if (r.status === 401 || r.status === 503) { gated += 1; }
+    else return { pass: false, detail: 'GET ' + p + ' answered ' + r.status + ' — expected 200 or a gate (401/503).' };
+  }
+  if (found.length) return { pass: false, detail: 'Secret-like keys found: ' + found.join(', ') + '.' };
+  if (gated === 2) return { pass: true, detail: 'Both reads gated (401/503) — no secret-like keys visible without the passphrase.' };
+  return { pass: true, detail: 'No secret-like keys in /api/state or /api/export.' };
+}
+
+async function scanCheck8d() {
+  const r = await scanProbe('/', 'GET');
+  const html = r.text || '';
+  let selfHost = '';
+  try { if (typeof window !== 'undefined' && window.location) selfHost = window.location.hostname; } catch (e) { selfHost = ''; }
+  const hosts = [];
+  const re = /(?:src|href)\s*=\s*["'](https?:\/\/[^"'<>]+)["']/g;
+  let m;
+  while ((m = re.exec(html)) !== null) {
+    const host = m[1].replace(/^https?:\/\//, '').split('/')[0].split(':')[0];
+    if (hosts.indexOf(host) === -1) hosts.push(host);
+  }
+  const external = hosts.filter((h) => h !== selfHost && h !== 'localhost' && h !== '127.0.0.1' && h !== '::1');
+  if (!external.length) return { pass: true, detail: 'No external hosts in served HTML — stdlib-only, same origin.' };
+  return { pass: false, detail: 'External hosts in served HTML: ' + external.join(', ') + '.' };
+}
+
+async function scanCheck9d() {
+  const hidden = ['/.git/HEAD', '/.env', '/data/data.json'];
+  const seen = [];
+  for (const p of hidden) {
+    const r = await scanProbe(p, 'GET');
+    seen.push({ path: p, status: r.status });
+  }
+  const served = seen.filter((s) => s.status === 200);
+  const detail = 'Hidden files — ' + seen.map((s) => s.path + ' ' + s.status).join(', ') + '.';
+  if (served.length) {
+    return { pass: false, detail: detail + ' Served, should be 404: ' + served.map((s) => s.path).join(', ') + '.' };
+  }
+  return { pass: true, detail: detail + ' None served.' };
+}
+
+const SCAN_CHECKS = [
+  { n: 0, name: 'Single Point', what: 'Unauthenticated write probe must be refused', run: scanCheck0d },
+  { n: 1, name: 'Line', what: 'Burst of 5 unauthenticated writes must all be refused', run: scanCheck1d },
+  { n: 2, name: 'Plane', what: 'Route surface inventory — which routes answer, which are gated', run: scanCheck2d },
+  { n: 3, name: 'World', what: 'Security headers present on the homepage', run: scanCheck3d },
+  { n: 4, name: 'Time', what: 'Server clock skew and Cache-Control on state', run: scanCheck4d },
+  { n: 5, name: 'Branching', what: 'Path variants must not bypass routing', run: scanCheck5d },
+  { n: 6, name: 'Fold / Jump', what: 'State holds only this app\'s own keys', run: scanCheck6d },
+  { n: 7, name: 'Library', what: 'No secret-like keys in state or export', run: scanCheck7d },
+  { n: 8, name: 'Web', what: 'No external hosts in served HTML', run: scanCheck8d },
+  { n: 9, name: 'Foldable Sheet', what: 'Hidden files must not be served', run: scanCheck9d },
+  { n: 10, name: 'Convergence', what: 'Rollup — all 0D–9D must pass', run: async () => ({ pass: false, detail: 'Rollup — run the full scan.' }) },
+];
+
+async function runDimensionScan() {
+  const results = [];
+  for (const c of SCAN_CHECKS) {
+    if (c.n === 10) continue; // rollup is computed from 0D–9D below
+    try {
+      const r = await c.run();
+      results.push({ n: c.n, name: c.name, pass: !!r.pass, detail: String(r.detail || '') });
+    } catch (e) {
+      results.push({ n: c.n, name: c.name, pass: false, detail: 'Scan error: ' + (e && e.message ? e.message : String(e)) });
+    }
+  }
+  const failed = results.filter((r) => !r.pass);
+  results.push({
+    n: 10, name: 'Convergence',
+    pass: failed.length === 0,
+    detail: failed.length === 0
+      ? 'All 10 checks 0D–9D passed — this app holds together.'
+      : 'Failing dimensions: ' + failed.map((r) => r.n + 'D ' + r.name).join(', ') + '.',
+  });
+  return results;
+}
+
+function renderScan() {
+  document.getElementById('scanIntro').textContent = SCAN_INTRO;
+  const runBtn = document.getElementById('scanRun');
+  const clearBtn = document.getElementById('scanClear');
+  runBtn.onclick = async () => {
+    runBtn.disabled = true;
+    runBtn.textContent = 'Scanning…';
+    document.getElementById('scanSummary').innerHTML = '<p class="small">Running 11 checks against this app…</p>';
+    document.getElementById('scanResults').innerHTML = '';
+    try {
+      const results = await runDimensionScan();
+      const passed = results.filter((r) => r.pass).length;
+      const verdict = passed === results.length ? 'PASS — this app holds together.' : 'FAIL — see the failing dimensions below.';
+      document.getElementById('scanSummary').innerHTML =
+        '<p class="small"><b>' + passed + '/' + results.length + ' checks passed.</b> ' + esc(verdict) + '</p>';
+      document.getElementById('scanResults').innerHTML = results.map((r) =>
+        '<details><summary><b>' + r.n + 'D — ' + esc(r.name) + ' — ' + (r.pass ? 'PASS' : 'FAIL') + '</b></summary>'
+        + '<p class="small">' + esc(SCAN_CHECKS[r.n].what) + '</p>'
+        + '<p class="small">' + esc(r.detail) + '</p></details>').join('');
+    } catch (e) {
+      document.getElementById('scanSummary').innerHTML = '<p class="small">Scan failed to run: ' + esc(e.message) + '</p>';
+    }
+    runBtn.disabled = false;
+    runBtn.textContent = 'Run scan';
+  };
+  clearBtn.onclick = () => {
+    document.getElementById('scanSummary').innerHTML = '';
+    document.getElementById('scanResults').innerHTML = '';
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1145,6 +1410,7 @@ function renderAll() {
   renderDimensions();
   renderAgent();
   renderLogs();
+  renderScan();
   renderDecide();
   renderJournal();
   renderReports();

@@ -26,6 +26,7 @@
   <button role="tab" id="tab-dimensions" aria-controls="panel-dimensions" aria-selected="false" tabindex="-1">Dimensions × Brute Force</button>
   <button role="tab" id="tab-agent" aria-controls="panel-agent" aria-selected="false" tabindex="-1">Agent Playbook</button>
   <button role="tab" id="tab-logs" aria-controls="panel-logs" aria-selected="false" tabindex="-1">Log Analyzer</button>
+  <button role="tab" id="tab-scan" aria-controls="panel-scan" aria-selected="false" tabindex="-1">Dimension Scan</button>
   <button role="tab" id="tab-decide" aria-controls="panel-decide" aria-selected="false" tabindex="-1">Decision Studio</button>
   <button role="tab" id="tab-journal" aria-controls="panel-journal" aria-selected="false" tabindex="-1">Prompt Journal</button>
   <button role="tab" id="tab-report" aria-controls="panel-report" aria-selected="false" tabindex="-1">Report Builder</button>
@@ -170,6 +171,23 @@
     <div class="card">
       <h2>Detection Rules</h2>
       <div id="logRules"></div>
+    </div>
+  </section>
+
+  <section role="tabpanel" id="panel-scan" aria-labelledby="tab-scan" hidden>
+    <div class="card">
+      <h2>Dimension Scan — Check This Studio, 0D to 10D</h2>
+      <p class="small" id="scanIntro"></p>
+      <p class="small">This scans only this app, in your browser, through its own API. The write probes are unauthenticated attempts that must be refused — the same kind of probe used in the Dec 7 defensive review. Nothing here attacks any other system. Cosmo runs the live five-app scan separately.</p>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px;">
+        <button id="scanRun" type="button">Run scan</button>
+        <button id="scanClear" type="button">Clear</button>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Results</h2>
+      <div id="scanSummary"></div>
+      <div id="scanResults"></div>
     </div>
   </section>
 
