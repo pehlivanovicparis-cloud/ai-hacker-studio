@@ -101,6 +101,9 @@ async function httpTests() {
     const getBody = await getRes.json().catch(() => ({}));
     check('unset: GET /api/state allowed (200)', getRes.status === 200, 'status=' + getRes.status);
     check('unset: GET returns ok:true', getBody.ok === true);
+    check('unset: GET /api/state sends Cache-Control: no-store',
+      getRes.headers.get('cache-control') === 'no-store',
+      'got=' + JSON.stringify(getRes.headers.get('cache-control')));
     const postRes = await fetch(UNSET_BASE + '/api/progress', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

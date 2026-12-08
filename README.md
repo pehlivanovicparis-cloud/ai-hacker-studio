@@ -132,7 +132,9 @@ are not gated (they only gain the security headers below).
   `Permissions-Policy: camera=(), microphone=(), geolocation=()`,
   `Strict-Transport-Security: max-age=63072000; includeSubDomains`, and a
   Content-Security-Policy (see below). The same values are declared in
-  `vercel.json` `headers` for source `/(.*)`.
+  `vercel.json` `headers` for source `/(.*)`. Every `/api/*` response also
+  carries `Cache-Control: no-store` (set in `sendJson` and the two export
+  endpoints) — API state is never cached; static assets are unaffected.
 - **Content-Security-Policy decision.** CSP is
   `default-src 'self'; script-src 'self'`, in both `server.js` and
   `vercel.json`. Verified by grep on 2026-11-24: `index.html` has a single

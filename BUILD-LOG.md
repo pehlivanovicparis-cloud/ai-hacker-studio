@@ -313,3 +313,22 @@ from `data/seed.json` (the hosted Studio's saved Lab 1 notes were NOT copied
   2) Tools right? Yes — re-read the live scan's actual header value
   before judging the check. 3) Waste: the first verification run rewrote
   data/data.json again (test timestamp); restore-after-test is now routine.
+
+## 2026-12-08 — Cache-Control: no-store on API responses (Paris: "Yes, Add")
+
+- Paris approved adding `Cache-Control: no-store` to the server's API
+  responses so the Dimension Scan 4D check passes everywhere, not only
+  where Vercel's edge adds its own header.
+- `sendJson` now sends `Cache-Control: no-store` on every JSON API response
+  (state, errors, writes, 405s); `/api/export` and the report-markdown
+  download send it too. Static assets are untouched (no Cache-Control on
+  `/`). `api/index.js` re-exports the same handler, so live Vercel gets
+  the change from this one edit.
+- Guard test +1: unset-passphrase run asserts `Cache-Control: no-store` on
+  GET /api/state. `npm test` — smoke 10/10, guard 122/122, exit 0.
+  `data/data.json` restored byte-identical (SHA a44383e5…30c06d0).
+- Local serve verified: /api/state and /api/export send no-store, / sends
+  no Cache-Control header.
+- Self-score: 1) Goal hit? Yes — API never cached, static unaffected.
+  2) Tools right? Yes — one choke point (sendJson) plus the two export
+  writeHeads, verified live per route. 3) Waste: none.

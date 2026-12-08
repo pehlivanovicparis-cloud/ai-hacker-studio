@@ -203,7 +203,10 @@ async function checkApiGuard(req, res) {
 // ---------------------------------------------------------------------------
 function sendJson(res, status, obj) {
   const body = JSON.stringify(obj);
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  // API responses are never cached: state changes under the learner, and
+  // the Dimension Scan 4D check requires no-store (or max-age=0 with
+  // must-revalidate) on /api/state. Static assets keep their own caching.
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(body);
 }
 
@@ -316,6 +319,7 @@ async function handleApi(req, res, url) {
     res.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',
       'Content-Disposition': 'attachment; filename="ai-hacker-studio-backup.json"',
+      'Cache-Control': 'no-store',
     });
     return res.end(body);
   }
@@ -328,6 +332,7 @@ async function handleApi(req, res, url) {
     res.writeHead(200, {
       'Content-Type': 'text/markdown; charset=utf-8',
       'Content-Disposition': 'attachment; filename="report-' + id + '.md"',
+      'Cache-Control': 'no-store',
     });
     return res.end(reportToMarkdown(r));
   }
